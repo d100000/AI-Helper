@@ -1,17 +1,46 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Usage: package-macos.sh [TAG] [TARGET]
+#   TAG defaults to $RELEASE_TAG, then v<version>.
+#   v<version>: validate Tauri's DMG for TARGET and sign it for the updater
+#     (the multi-platform release workflow).
+#   v<version>-macos.N: this repository's own Apple Silicon build. Runs
+#     `pnpm tauri build --target aarch64-apple-darwin --bundles app` with
+#     AI_HELPER_RELEASE_TAG=<tag> (compiled into the app for its new-version
+#     notice; SKIP_BUILD=1 reuses an existing build, which must carry the same
+#     tag), then packages the .app into the assets scripts/install-macos.sh
+#     expects:
+#       AI-Helper-<tag>-macOS-aarch64.dmg, AI-Helper-<tag>-macOS-arm64.pkg,
+#       SHA256SUMS.txt
+#     The app is ad-hoc signed (no Apple notarization) and gets no updater
+#     signature: in-app updates are off in these builds.
+
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PACKAGE_JSON="$REPO_ROOT/package.json"
 TAURI_CONFIG="$REPO_ROOT/src-tauri/tauri.conf.json"
-VERSION="$(node -p 'require(process.argv[1]).version' "$PACKAGE_JSON")"
-CONFIG_VERSION="$(node -p 'require(process.argv[1]).version' "$TAURI_CONFIG")"
-PRODUCT_NAME="$(node -p 'require(process.argv[1]).productName' "$TAURI_CONFIG")"
-PRODUCT_ID="$(node -p 'require(process.argv[1]).identifier' "$TAURI_CONFIG")"
-TAG="${1:-v$VERSION}"
+# node when present (CI); plutil reads the same JSON on any Mac without it.
+json_field() {
+  if command -v node >/dev/null 2>&1; then
+    node -p 'require(process.argv[1])[process.argv[2]]' "$1" "$2"
+  else
+    plutil -extract "$2" raw -o - "$1" 2>/dev/null || echo undefined
+  fi
+}
+VERSION="$(json_field "$PACKAGE_JSON" version)"
+CONFIG_VERSION="$(json_field "$TAURI_CONFIG" version)"
+PRODUCT_NAME="$(json_field "$TAURI_CONFIG" productName)"
+PRODUCT_ID="$(json_field "$TAURI_CONFIG" identifier)"
+TAG="${1:-${RELEASE_TAG:-v$VERSION}}"
 TARGET="${2:-aarch64-apple-darwin}"
 
-if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ || "$TAG" != "v$VERSION" || "$CONFIG_VERSION" != "$VERSION" ]]; then
+# vX.Y.Z-macos.N, where X.Y.Z is the configured version.
+FORK_BUILD=false
+if [[ "$TAG" == "v$VERSION-macos."* && "${TAG#"v$VERSION-macos."}" =~ ^[0-9]+$ ]]; then
+  FORK_BUILD=true
+fi
+
+if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ || ( "$TAG" != "v$VERSION" && "$FORK_BUILD" != true ) || "$CONFIG_VERSION" != "$VERSION" ]]; then
   echo "Release tag, package.json and tauri.conf.json versions must match." >&2
   exit 1
 fi
@@ -28,6 +57,142 @@ case "$TARGET" in
   x86_64-apple-darwin) ARCH_NAME="x64"; BINARY_ARCH="x86_64" ;;
   *) echo "Unsupported macOS release target: $TARGET" >&2; exit 1 ;;
 esac
+
+if [[ "$FORK_BUILD" == true ]]; then
+  if [[ "$TARGET" != aarch64-apple-darwin ]]; then
+    echo "vX.Y.Z-macos.N releases are Apple Silicon only (target aarch64-apple-darwin)." >&2
+    exit 1
+  fi
+  ASSET_ROOT="$REPO_ROOT/release/$TAG"
+  DMG_NAME="AI-Helper-$TAG-macOS-aarch64.dmg"
+  PKG_NAME="AI-Helper-$TAG-macOS-arm64.pkg"
+
+  # The app compiles AI_HELPER_RELEASE_TAG in (src-tauri/build.rs reruns when
+  # it changes) and compares it with newer -macos.N releases.
+  export AI_HELPER_RELEASE_TAG="$TAG"
+  APP_CANDIDATES=("$REPO_ROOT/src-tauri/target/$TARGET/release/bundle/macos/$PRODUCT_NAME.app")
+  if [[ "${SKIP_BUILD:-}" == 1 ]]; then
+    # A plain build on an Apple Silicon Mac writes target/release/... The
+    # bundle's version, architecture and embedded tag are checked below.
+    APP_CANDIDATES+=("$REPO_ROOT/src-tauri/target/release/bundle/macos/$PRODUCT_NAME.app")
+  else
+    (cd "$REPO_ROOT" && pnpm tauri build --target "$TARGET" --bundles app)
+  fi
+  APP_SOURCE=""
+  for candidate in "${APP_CANDIDATES[@]}"; do
+    if [[ -d "$candidate" && ! -L "$candidate" ]]; then APP_SOURCE="$candidate"; break; fi
+  done
+  if [[ -z "$APP_SOURCE" ]]; then
+    echo "App bundle not found. Run: AI_HELPER_RELEASE_TAG=$TAG pnpm tauri build --target $TARGET --bundles app" >&2
+    exit 1
+  fi
+  echo "Packaging $APP_SOURCE"
+
+  WORK_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/ai-helper-fork-package.XXXXXX")"
+  MOUNT_POINT="$WORK_ROOT/mounted"
+  DMG_MOUNTED=false
+  cleanup_fork_package() {
+    if [[ "$DMG_MOUNTED" == true ]] &&
+      ! hdiutil detach "$MOUNT_POINT" >/dev/null 2>&1 &&
+      ! hdiutil detach -force "$MOUNT_POINT" >/dev/null 2>&1; then
+      echo "Could not detach validation mount: $MOUNT_POINT" >&2
+      return
+    fi
+    rm -rf -- "$WORK_ROOT"
+  }
+  trap cleanup_fork_package EXIT
+
+  check_app_bundle() {
+    local app="$1" plist="$1/Contents/Info.plist" executable binary
+    if [[ ! -d "$app" || -L "$app" || -L "$app/Contents" || ! -f "$plist" || -L "$plist" ]]; then
+      echo "Not the expected application bundle: $app" >&2
+      return 1
+    fi
+    executable="$(plutil -extract CFBundleExecutable raw -o - "$plist")"
+    if [[ "$(plutil -extract CFBundleShortVersionString raw -o - "$plist")" != "$VERSION" ||
+      "$(plutil -extract CFBundleIdentifier raw -o - "$plist")" != "$PRODUCT_ID" ||
+      "$(plutil -extract CFBundleDisplayName raw -o - "$plist")" != "$PRODUCT_NAME" ]]; then
+      echo "Application version/product identity does not match release metadata." >&2
+      return 1
+    fi
+    if [[ -z "$executable" || "$executable" == . || "$executable" == .. || "$executable" == *'/'* || "$executable" == *'\'* ]]; then
+      echo "Invalid application executable name." >&2
+      return 1
+    fi
+    binary="$app/Contents/MacOS/$executable"
+    if [[ -L "$app/Contents/MacOS" || ! -f "$binary" || -L "$binary" || "$(lipo -archs "$binary")" != "$BINARY_ARCH" ]]; then
+      echo "Application binary does not match target architecture: $BINARY_ARCH" >&2
+      return 1
+    fi
+  }
+
+  STAGED_APP="$WORK_ROOT/dmg-root/$PRODUCT_NAME.app"
+  mkdir -p "$WORK_ROOT/dmg-root" "$WORK_ROOT/pkg-root/Applications" "$WORK_ROOT/packages" "$MOUNT_POINT"
+  ditto "$APP_SOURCE" "$STAGED_APP"
+  check_app_bundle "$STAGED_APP"
+  STAGED_BINARY="$STAGED_APP/Contents/MacOS/$(plutil -extract CFBundleExecutable raw -o - "$STAGED_APP/Contents/Info.plist")"
+  if ! LC_ALL=C grep -aqF "$TAG" "$STAGED_BINARY"; then
+    echo "The app was not built with AI_HELPER_RELEASE_TAG=$TAG. Rebuild without SKIP_BUILD=1." >&2
+    exit 1
+  fi
+  # Ad-hoc signature: required for arm64 code, no Apple Developer ID involved.
+  codesign --force --deep --sign - "$STAGED_APP"
+  codesign --verify --deep --strict "$STAGED_APP"
+
+  # DMG: the app plus an Applications link to drag it onto.
+  ln -s /Applications "$WORK_ROOT/dmg-root/Applications"
+  hdiutil create -quiet -fs HFS+ -format UDZO -volname "$PRODUCT_NAME" \
+    -srcfolder "$WORK_ROOT/dmg-root" "$WORK_ROOT/$DMG_NAME"
+  # Inspect the bytes we will distribute, as install-macos.sh will.
+  hdiutil attach "$WORK_ROOT/$DMG_NAME" -readonly -nobrowse -mountpoint "$MOUNT_POINT" >/dev/null
+  DMG_MOUNTED=true
+  check_app_bundle "$MOUNT_POINT/$PRODUCT_NAME.app"
+  codesign --verify --deep --strict "$MOUNT_POINT/$PRODUCT_NAME.app"
+  hdiutil detach "$MOUNT_POINT" >/dev/null
+  DMG_MOUNTED=false
+
+  # PKG: installs Applications/<product>.app into the current user's home only
+  # (`installer -target CurrentUserHomeDirectory`, i.e. ~/Applications), no sudo.
+  ditto "$STAGED_APP" "$WORK_ROOT/pkg-root/Applications/$PRODUCT_NAME.app"
+  pkgbuild --quiet --analyze --root "$WORK_ROOT/pkg-root" "$WORK_ROOT/component.plist"
+  plutil -replace 0.BundleIsRelocatable -bool false "$WORK_ROOT/component.plist"
+  pkgbuild --quiet --root "$WORK_ROOT/pkg-root" --component-plist "$WORK_ROOT/component.plist" \
+    --identifier "$PRODUCT_ID.pkg" --version "$VERSION" --install-location / \
+    "$WORK_ROOT/packages/component.pkg"
+  xml_escape() { sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' -e 's/"/\&quot;/g' <<<"$1"; }
+  TITLE_XML="$(xml_escape "$PRODUCT_NAME")"
+  cat >"$WORK_ROOT/Distribution" <<DISTRIBUTION
+<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="2">
+    <title>$TITLE_XML</title>
+    <domains enable_anywhere="false" enable_currentUserHome="true" enable_localSystem="false"/>
+    <options customize="never" require-scripts="false" hostArchitectures="arm64"/>
+    <allowed-os-versions><os-version min="11.0"/></allowed-os-versions>
+    <choices-outline>
+        <line choice="default"/>
+    </choices-outline>
+    <choice id="default" title="$TITLE_XML">
+        <pkg-ref id="$PRODUCT_ID.pkg"/>
+    </choice>
+    <pkg-ref id="$PRODUCT_ID.pkg" version="$VERSION">#component.pkg</pkg-ref>
+</installer-gui-script>
+DISTRIBUTION
+  productbuild --quiet --distribution "$WORK_ROOT/Distribution" --package-path "$WORK_ROOT/packages" \
+    "$WORK_ROOT/$PKG_NAME"
+  if ! pkgutil --payload-files "$WORK_ROOT/$PKG_NAME" | grep -qxF "./Applications/$PRODUCT_NAME.app/Contents/Info.plist"; then
+    echo "PKG payload does not contain Applications/$PRODUCT_NAME.app" >&2
+    exit 1
+  fi
+
+  mkdir -p "$ASSET_ROOT"
+  rm -f "$ASSET_ROOT/$DMG_NAME" "$ASSET_ROOT/$DMG_NAME.sig" "$ASSET_ROOT/$PKG_NAME" "$ASSET_ROOT/SHA256SUMS.txt"
+  cp "$WORK_ROOT/$DMG_NAME" "$WORK_ROOT/$PKG_NAME" "$ASSET_ROOT/"
+  (cd "$ASSET_ROOT" && shasum -a 256 "$DMG_NAME" "$PKG_NAME" >SHA256SUMS.txt)
+  echo "Packaged Apple Silicon release $TAG:"
+  ls -la "$ASSET_ROOT"
+  cat "$ASSET_ROOT/SHA256SUMS.txt"
+  exit 0
+fi
 
 # A failed retry for this exact validated tag/target must not leave an earlier
 # signature available for publication alongside unchecked or replaced bytes.

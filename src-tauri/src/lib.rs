@@ -11,6 +11,7 @@ mod codex;
 mod credential_policy;
 mod cursor;
 mod deepseek_harness;
+mod env_conflicts;
 mod error;
 mod feedback;
 mod image_fetch;
@@ -366,6 +367,35 @@ fn classify_dsh_models(models: Vec<String>) -> Vec<deepseek_harness::DshModelRou
 }
 
 #[tauri::command]
+async fn sync_workbuddy_models(
+    payload: workbuddy::WorkbuddySavePayload,
+    extra_models: Vec<String>,
+) -> Result<workbuddy::WorkbuddySyncResult, error::AppError> {
+    run_blocking(move || workbuddy::sync_workbuddy_models(payload, extra_models))
+        .await
+        .map_err(error::AppError::Other)?
+}
+
+#[tauri::command]
+async fn check_env_conflicts(
+    client: String,
+) -> Result<Vec<env_conflicts::EnvConflict>, error::AppError> {
+    run_blocking(move || env_conflicts::check_env_conflicts(&client))
+        .await
+        .map_err(error::AppError::Other)?
+}
+
+#[tauri::command]
+async fn disable_env_conflicts(
+    client: String,
+    conflicts: Vec<env_conflicts::EnvConflict>,
+) -> Result<usize, error::AppError> {
+    run_blocking(move || env_conflicts::disable_env_conflicts(&client, conflicts))
+        .await
+        .map_err(error::AppError::Other)?
+}
+
+#[tauri::command]
 fn delete_workbuddy_model(
     model_id: String,
 ) -> Result<Vec<workbuddy::WorkbuddyModelEntry>, error::AppError> {
@@ -375,7 +405,8 @@ fn delete_workbuddy_model(
 #[tauri::command]
 async fn check_for_updates() -> Result<updater::UpdateInfo, String> {
     if !updater::SELF_UPDATE_ENABLED {
-        return Ok(updater::no_update_available());
+        // 不能应用内更新：只查有没有新版本，给出下载页面
+        return Ok(updater::check_new_version_notice().await);
     }
     updater::check_for_updates().await
 }
@@ -1019,6 +1050,9 @@ pub fn run() {
             fetch_dsh_models,
             classify_dsh_models,
             delete_workbuddy_model,
+            sync_workbuddy_models,
+            check_env_conflicts,
+            disable_env_conflicts,
             check_for_updates,
             download_and_install_update,
             check_bob_api_network,

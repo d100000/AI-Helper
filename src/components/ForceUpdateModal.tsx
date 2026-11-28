@@ -143,6 +143,33 @@ export function useAppUpdater() {
       // Step 1: 调用 Rust 后端多源版本检测（updater.json -> GitHub API -> Raw -> jsDelivr）
       const info = await invoke<BackendUpdateInfo>("check_for_updates");
 
+      // 这个版本不在应用内更新，但有新版本：只提示并给出下载页面，不下载不安装。
+      // 启动时自动检查只对同一个新版本提示一次，手动检查每次都提示。
+      if (info.has_update && info.source === "notify_only") {
+        setPhase("idle");
+        setIsBootCheckComplete(true);
+        if (manual) setIsManualChecking(false);
+        const seenKey = "ai_helper_notified_version";
+        let seen: string | null = null;
+        try {
+          seen = localStorage.getItem(seenKey);
+        } catch {}
+        if (manual || seen !== info.latest_version) {
+          try {
+            localStorage.setItem(seenKey, info.latest_version);
+          } catch {}
+          toast.info(`有新版本 v${info.latest_version}`, {
+            description: `你现在用的是 v${info.current_version}。下载新的安装包装上即可，已有的配置都会保留。`,
+            duration: manual ? 10000 : 15000,
+            action: {
+              label: "去下载",
+              onClick: () => void openUrl(info.download_url),
+            },
+          });
+        }
+        return;
+      }
+
       if (info.has_update && info.manifest_verified === false) {
         throw new Error("更新清单未通过签名校验，已拒绝自动安装");
       }
@@ -155,7 +182,7 @@ export function useAppUpdater() {
           if (info.source === "self_update_disabled") {
             // 这个版本不在应用内更新：不能说「已是最新」，要告诉用户怎么升级
             toast.info(`当前版本 v${info.current_version}`, {
-              description: "这个版本不在应用内更新。要升级，请重新运行安装脚本或下载新的安装包。",
+              description: "没有发现新版本。有新版本时这里会提示，并给出下载地址。",
             });
           } else {
             toast.success(

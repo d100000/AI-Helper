@@ -211,6 +211,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ steps.prep.outputs.tag }}
+          # Only upstream marks its release as latest. In a fork (whose own
+          # Apple Silicon builds use vX.Y.Z-macos.N tags) a run of this
+          # workflow must not take over the "latest" release.
+          MAKE_LATEST: ${{ github.repository == 'TF49/AI-Helper' }}
         run: |
           tag="${RELEASE_TAG}"
           notes="docs/releases/${tag}.md"
@@ -225,7 +229,7 @@ jobs:
           fi
           target_sha="$(git rev-parse HEAD)"
           gh release create "$tag" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --target "$target_sha" --title "AI Helper $tag" --notes-file "$notes" --draft
-          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --latest="$MAKE_LATEST"
       - name: Trigger mirror sync webhook
         if: steps.final-check.outputs.should_release == 'true'
         env:

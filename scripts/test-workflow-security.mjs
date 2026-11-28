@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseDocument, stringify } from "yaml";
-import { checkReleaseAvailability, releaseIdentity } from "./check-release.mjs";
+import { checkReleaseAvailability, isMacosOnlyTag, releaseIdentity } from "./check-release.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const workflowDir = path.join(root, ".github/workflows");
@@ -285,6 +285,16 @@ for (const invalid of [
   { version: "1.2.4" }, { tauriVersion: "1.2.4" }, { refName: "v9.9.9" },
   { version: "1.2.3\n", tauriVersion: "1.2.3\n" },
   { version: "1.2.3\nshould_release=true", tauriVersion: "1.2.3\nshould_release=true" },
+]) assert.throws(() => releaseIdentity({ ...identity, ...invalid }));
+// Apple Silicon-only builds: vX.Y.Z-macos.N for the configured X.Y.Z only.
+assert.equal(releaseIdentity({ ...identity, refName: "v1.2.3-macos.4" }), "v1.2.3-macos.4");
+assert.equal(releaseIdentity({ ...identity, refType: "branch", refName: "main", releaseTag: "v1.2.3-macos.12" }), "v1.2.3-macos.12");
+assert.equal(releaseIdentity({ ...identity, refType: "branch", refName: "main", releaseTag: "" }), "v1.2.3");
+assert.ok(isMacosOnlyTag("v1.2.3-macos.4") && !isMacosOnlyTag("v1.2.3") && !isMacosOnlyTag("v1.2.3-macos.4\n"));
+for (const invalid of [
+  { refName: "v1.2.4-macos.1" }, { refName: "v1.2.3-macos." }, { refName: "v1.2.3-macos.1\n" }, { refName: "v1.2.3-macos.x" },
+  { refName: "v1.2.3-beta.1" }, { refName: "v1.2.3-macos.1", releaseTag: "v1.2.3-macos.2" },
+  { refType: "branch", releaseTag: "v1.2.4-macos.1" }, { refType: "branch", releaseTag: "v1.2.3-macos.1\nshould_release=true" },
 ]) assert.throws(() => releaseIdentity({ ...identity, ...invalid }));
 
 let httpChecks = 0;

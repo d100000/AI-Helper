@@ -6,6 +6,7 @@ set -euo pipefail
 # build, so those Macs get the upstream release.
 fork_repo_url="https://github.com/d100000/AI-Helper"
 upstream_repo_url="https://github.com/TF49/AI-Helper"
+api_root="https://api.github.com"
 app_name="AI Helper.app"
 bundle_id="com.aihelper.app"
 install_dir="$HOME/Applications"
@@ -24,6 +25,39 @@ fail() {
 download() {
   curl --disable --fail --show-error --silent --location \
     --proto '=https' --proto-redir '=https' --retry 2 "$@"
+}
+
+# Prints the highest-version tag in a GitHub releases JSON list that matches
+# the pattern, is published (not a draft or prerelease) and carries both
+# AI-Helper-<tag>-macOS-<arch>.dmg and SHA256SUMS.txt. JavaScript for
+# Automation ships with every macOS, so no extra JSON tool is needed.
+select_release() {
+  /usr/bin/osascript -l JavaScript -e '
+    ObjC.import("Foundation");
+    function run(argv) {
+      const text = $.NSString.stringWithContentsOfFileEncodingError(argv[0], $.NSUTF8StringEncoding, null);
+      if (text.isNil()) throw new Error("unreadable release list");
+      const releases = JSON.parse(text.js);
+      if (!Array.isArray(releases)) throw new Error("unexpected release list");
+      const pattern = new RegExp(argv[1]);
+      const key = (tag) => tag.slice(1).split(/[.-]/).filter((part) => /^[0-9]+$/.test(part)).map(Number);
+      const newer = (a, b) => {
+        const x = key(a), y = key(b);
+        for (let i = 0; i < Math.max(x.length, y.length); i++) {
+          if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0);
+        }
+        return false;
+      };
+      let best = "";
+      for (const release of releases) {
+        const tag = release && release.tag_name;
+        if (typeof tag !== "string" || !pattern.test(tag) || release.draft !== false || release.prerelease !== false) continue;
+        const names = (Array.isArray(release.assets) ? release.assets : []).map((asset) => asset && asset.name);
+        if (!names.includes("AI-Helper-" + tag + "-macOS-" + argv[2] + ".dmg") || !names.includes("SHA256SUMS.txt")) continue;
+        if (!best || newer(tag, best)) best = tag;
+      }
+      return best;
+    }' "$@"
 }
 
 cleanup() {
@@ -96,11 +130,18 @@ main() {
     printf 'Intel Mac: installing the upstream build, which does not include the changes in %s.\n' "$fork_repo_url"
   fi
 
-  local release_url tag app_version asset_name asset_root expected_hash actual_hash
-  release_url="$(download --head --output /dev/null --write-out '%{url_effective}' "$repo_url/releases/latest")" ||
-    fail "Could not resolve the latest GitHub release."
-  tag="${release_url#"$repo_url/releases/tag/"}"
-  [[ "$tag" =~ $tag_pattern ]] || fail "Unrecognized GitHub release URL."
+  # Pick the highest version whose tag matches the pattern, skipping drafts,
+  # prereleases and releases without this architecture's DMG and checksums.
+  # Not /releases/latest: a release with another tag shape (such as a plain
+  # vX.Y.Z in this repository) must not decide what gets installed.
+  local tag app_version asset_name asset_root expected_hash actual_hash
+  download --header 'Accept: application/vnd.github+json' --output "$work_dir/releases.json" \
+    "$api_root/repos/${repo_url#https://github.com/}/releases?per_page=100" ||
+    fail "Could not list GitHub releases."
+  tag="$(select_release "$work_dir/releases.json" "$tag_pattern" "$asset_arch" 2>/dev/null)" ||
+    fail "Could not read the GitHub release list."
+  [[ -n "$tag" ]] || fail "No published release with a $asset_arch DMG was found."
+  [[ "$tag" =~ $tag_pattern ]] || fail "Unrecognized GitHub release tag."
   # vX.Y.Z-macos.N packages app version X.Y.Z.
   app_version="${tag#v}"
   app_version="${app_version%%-*}"

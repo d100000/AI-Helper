@@ -190,6 +190,17 @@ Issues and pull requests are welcome.
 - [Contributing guide](./CONTRIBUTING.md) · [Security policy](./SECURITY.md) · [Code of conduct](./CODE_OF_CONDUCT.md)
 - Local development setup: see [CONTRIBUTING.md](./CONTRIBUTING.md) or the folded section in [README_ZH.md](./README_ZH.md#本地开发)
 
+### Publishing this repository's Apple Silicon build
+
+This repository's own macOS releases are Apple Silicon only and use tags `vX.Y.Z-macos.N`, where `X.Y.Z` equals the version in `package.json` and `N` increases with each build. Package one locally on an Apple Silicon Mac:
+
+```bash
+pnpm install
+RELEASE_TAG=v1.0.88-macos.3 bash scripts/package-macos.sh
+```
+
+The script runs `pnpm tauri build --target aarch64-apple-darwin --bundles app` with `AI_HELPER_RELEASE_TAG=v1.0.88-macos.3`, which compiles the tag into the app for its new-version notice. `SKIP_BUILD=1` reuses an existing build, which must carry the same tag. It then writes `AI-Helper-v1.0.88-macos.3-macOS-aarch64.dmg`, `AI-Helper-v1.0.88-macos.3-macOS-arm64.pkg` and `SHA256SUMS.txt` to `release/v1.0.88-macos.3/` (ad-hoc signed, not notarized). Create a published release (not a draft or prerelease) with that tag and upload the three files. `scripts/install-macos.sh` installs the highest `-macos.N` release that has the DMG and checksums, whichever release is marked latest. The release workflow skips `-macos.N` tags and never marks a fork's release as latest.
+
 Released under the [MIT License](./LICENSE). Third-party licenses: [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md).
 
 ## Links

@@ -34,6 +34,8 @@ fn load_env_file(path: &std::path::Path) {
 
 fn main() {
     tauri_build::build();
+    // 本仓库自己发布的 macOS 版本号（如 v1.0.88-macos.3），用于提示新版本
+    println!("cargo:rerun-if-env-changed=AI_HELPER_RELEASE_TAG");
 
     let manifest_dir = std::path::PathBuf::from(
         std::env::var("CARGO_MANIFEST_DIR").expect("missing CARGO_MANIFEST_DIR"),

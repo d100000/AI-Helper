@@ -351,6 +351,17 @@ pnpm build
 
 正式桌面产物应通过 Tauri CLI 构建。不要把裸 `cargo build --release` 生成的可执行文件当作最终发布包，因为它不会自动完成前端生产资源的构建与嵌入。
 
+### 发布本仓库的 Apple 芯片版本
+
+本仓库自己的 macOS 版本只有 Apple 芯片包，标签为 `vX.Y.Z-macos.N`（`X.Y.Z` 必须等于 `package.json` 中的版本，`N` 每次递增），在 Apple 芯片 Mac 上本地打包：
+
+```bash
+pnpm install
+RELEASE_TAG=v1.0.88-macos.3 bash scripts/package-macos.sh
+```
+
+脚本会带上 `AI_HELPER_RELEASE_TAG=v1.0.88-macos.3` 执行 `pnpm tauri build --target aarch64-apple-darwin --bundles app`，把标签编译进应用，用于提示新版本；`SKIP_BUILD=1` 可复用已有构建，但该构建必须带同一标签，否则脚本会报错。`release/v1.0.88-macos.3/` 下会生成 `AI-Helper-v1.0.88-macos.3-macOS-aarch64.dmg`、`AI-Helper-v1.0.88-macos.3-macOS-arm64.pkg` 和 `SHA256SUMS.txt`（ad-hoc 签名，无 Apple 公证）。用这个标签新建一个正式 Release（不要勾选草稿或预发布），上传这三个文件。`scripts/install-macos.sh` 会选版本号最高、带 DMG 和校验文件的 `-macos.N` 正式版本，不看「Latest」。Release 工作流会跳过 `-macos.N` 标签，在 fork 中运行时也不会把发布标记为 Latest。
+
 ### 技术架构
 
 | 层级     | 技术与职责                                                |
