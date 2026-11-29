@@ -23,7 +23,8 @@ import * as Popover from "@radix-ui/react-popover";
 import { motion, AnimatePresence } from "motion/react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getVersion } from "@tauri-apps/api/app";
-import { BuildBadge } from "./components/BuildBadge";
+import { BuildBadge, releaseTag } from "./components/BuildBadge";
+import { version as packageVersion } from "../package.json";
 import { BrandLogo } from "./components/BrandIcons";
 import { WorkspaceView } from "./components/views/WorkspaceView";
 import { AnnouncementModal, LATEST_ANNOUNCEMENT_ID } from "./components/AnnouncementModal";
@@ -255,11 +256,16 @@ function AppContent() {
   // 读取真实版本号
   useEffect(() => {
     if (isTauri) {
+      const mac = isMac();
+      if (mac && /^v\d+\.\d+\.\d+-macos\.\d+$/.test(releaseTag)) {
+        setAppVersion(releaseTag.slice(1));
+        return;
+      }
       void getVersion()
-        .then((v) => setAppVersion(v))
-        .catch(() => setAppVersion("1.0.72"));
+        .catch(() => packageVersion)
+        .then((v) => setAppVersion(mac ? `${v}-macos.0` : v));
     } else {
-      setAppVersion("1.0.72 (Web Preview)");
+      setAppVersion(`${packageVersion} (Web Preview)`);
     }
   }, []);
 
@@ -891,7 +897,7 @@ function AppContent() {
                   <SettingsView
                     appVersion={appVersion}
                     onOpenFeedback={() => setFeedbackModalOpen(true)}
-                    onCheckUpdates={() => void checkForUpdates(true)}
+                    onCheckUpdates={() => checkForUpdates(true)}
                     isCheckingUpdates={isManualChecking}
                   />
                   </Suspense>

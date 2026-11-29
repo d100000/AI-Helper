@@ -1,11 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 
-# Apple Silicon: this repository's own builds (tags vX.Y.Z-macos.N), which carry
-# changes upstream does not have. Intel: this repository publishes no Intel
-# build, so those Macs get the upstream release.
-fork_repo_url="https://github.com/d100000/AI-Helper"
-upstream_repo_url="https://github.com/TF49/AI-Helper"
+repo_url="https://github.com/d100000/AI-Helper"
 api_root="https://api.github.com"
 app_name="AI Helper.app"
 bundle_id="com.aihelper.app"
@@ -35,12 +31,16 @@ select_release() {
   /usr/bin/osascript -l JavaScript -e '
     ObjC.import("Foundation");
     function run(argv) {
-      const text = $.NSString.stringWithContentsOfFileEncodingError(argv[0], $.NSUTF8StringEncoding, null);
-      if (text.isNil()) throw new Error("unreadable release list");
-      const releases = JSON.parse(text.js);
-      if (!Array.isArray(releases)) throw new Error("unexpected release list");
-      const pattern = new RegExp(argv[1]);
-      const key = (tag) => tag.slice(1).split(/[.-]/).filter((part) => /^[0-9]+$/.test(part)).map(Number);
+      const releases = [];
+      for (const file of argv.slice(2)) {
+        const text = $.NSString.stringWithContentsOfFileEncodingError(file, $.NSUTF8StringEncoding, null);
+        if (text.isNil()) throw new Error("unreadable release list");
+        const page = JSON.parse(text.js);
+        if (!Array.isArray(page)) throw new Error("unexpected release list");
+        releases.push(...page);
+      }
+      const pattern = new RegExp(argv[0]);
+      const key = (tag) => tag.slice(1).split(/[.-]/).filter((part) => /^[0-9]+$/.test(part)).map(BigInt);
       const newer = (a, b) => {
         const x = key(a), y = key(b);
         for (let i = 0; i < Math.max(x.length, y.length); i++) {
@@ -52,8 +52,9 @@ select_release() {
       for (const release of releases) {
         const tag = release && release.tag_name;
         if (typeof tag !== "string" || !pattern.test(tag) || release.draft !== false || release.prerelease !== false) continue;
-        const names = (Array.isArray(release.assets) ? release.assets : []).map((asset) => asset && asset.name);
-        if (!names.includes("AI-Helper-" + tag + "-macOS-" + argv[2] + ".dmg") || !names.includes("SHA256SUMS.txt")) continue;
+        if (key(tag).some((part) => part > 18446744073709551615n)) continue;
+        const names = (Array.isArray(release.assets) ? release.assets : []).filter((asset) => asset && asset.state === "uploaded").map((asset) => asset.name);
+        if (!names.includes("AI-Helper-" + tag + "-macOS-" + argv[1] + ".dmg") || !names.includes("SHA256SUMS.txt")) continue;
         if (!best || newer(tag, best)) best = tag;
       }
       return best;
@@ -120,27 +121,25 @@ main() {
   trap 'exit 130' INT
   trap 'exit 143' TERM
 
-  local repo_url tag_pattern
-  if [[ "$asset_arch" == aarch64 ]]; then
-    repo_url="$fork_repo_url"
-    tag_pattern='^v[0-9]+\.[0-9]+\.[0-9]+-macos\.[0-9]+$'
-  else
-    repo_url="$upstream_repo_url"
-    tag_pattern='^v[0-9]+\.[0-9]+\.[0-9]+$'
-    printf 'Intel Mac: installing the upstream build, which does not include the changes in %s.\n' "$fork_repo_url"
-  fi
+  local number='(0|[1-9][0-9]*)'
+  local tag_pattern="^v$number\.$number\.$number-macos\.$number$"
 
   # Pick the highest version whose tag matches the pattern, skipping drafts,
   # prereleases and releases without this architecture's DMG and checksums.
   # Not /releases/latest: a release with another tag shape (such as a plain
   # vX.Y.Z in this repository) must not decide what gets installed.
   local tag app_version asset_name asset_root expected_hash actual_hash
-  download --header 'Accept: application/vnd.github+json' --output "$work_dir/releases.json" \
-    "$api_root/repos/${repo_url#https://github.com/}/releases?per_page=100" ||
-    fail "Could not list GitHub releases."
-  tag="$(select_release "$work_dir/releases.json" "$tag_pattern" "$asset_arch" 2>/dev/null)" ||
+  local page=1 releases_api="$api_root/repos/${repo_url#https://github.com/}/releases"
+  while true; do
+    download --header 'Accept: application/vnd.github+json' --dump-header "$work_dir/headers" \
+      --output "$work_dir/releases-$page.json" "$releases_api?per_page=100&page=$page" ||
+      fail "Could not list GitHub releases."
+    grep -Eiq '^link:.*rel="next"' "$work_dir/headers" || break
+    page=$((page + 1))
+  done
+  tag="$(select_release "$tag_pattern" "$asset_arch" "$work_dir"/releases-*.json 2>/dev/null)" ||
     fail "Could not read the GitHub release list."
-  [[ -n "$tag" ]] || fail "No published release with a $asset_arch DMG was found."
+  [[ -n "$tag" ]] || fail "No $asset_arch DMG with checksums is available at $repo_url/releases."
   [[ "$tag" =~ $tag_pattern ]] || fail "Unrecognized GitHub release tag."
   # vX.Y.Z-macos.N packages app version X.Y.Z.
   app_version="${tag#v}"

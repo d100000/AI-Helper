@@ -207,6 +207,10 @@ jobs:
         if: runner.os == 'macOS'
         run: pnpm install --frozen-lockfile
 
+      - name: Install a signed macOS update into a temporary app
+        if: runner.os == 'macOS'
+        run: cargo test --manifest-path src-tauri/Cargo.toml --locked --lib macos_updater::tests::signed_bundle_update_with_local_release -- --exact --ignored
+
       - name: Real macOS DMG and signature regressions with temporary keys
         if: runner.os == 'macOS'
         run: node scripts/test-macos-release-artifacts.mjs

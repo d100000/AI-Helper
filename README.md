@@ -20,7 +20,7 @@ English | [简体中文](./README_ZH.md)
 </p>
 
 <p align="center">
-  <a href="https://github.com/TF49/AI-Helper/releases/latest">Download</a> ·
+  <a href="#download">Download</a> ·
   <a href="https://helper.bob-api.com/en/">Website</a> ·
   <a href="https://helper.bob-api.com/en/guides/">Guides</a> ·
   <a href="./docs/releases/">Changelog</a> ·
@@ -69,12 +69,12 @@ English | [简体中文](./README_ZH.md)
 
 Latest upstream release: **<!--ver-->v1.0.88<!--/ver-->**
 
-| Platform | Package | Official mirror | Upstream GitHub |
+| Platform | Package | Mirror | GitHub downloads |
 | --- | --- | --- | --- |
 | Windows 10/11 x64 | Installer `Setup.exe` | [Download](https://helper.bob-api.com/downloads/AI-Helper-v1.0.88-Windows-x64-Setup.exe) | [Download](https://github.com/TF49/AI-Helper/releases/download/v1.0.88/AI-Helper-v1.0.88-Windows-x64-Setup.exe) |
 | Windows 10/11 x64 | Portable `Standalone.zip` | [Download](https://helper.bob-api.com/downloads/AI-Helper-v1.0.88-Windows-x64-Standalone.zip) | [Download](https://github.com/TF49/AI-Helper/releases/download/v1.0.88/AI-Helper-v1.0.88-Windows-x64-Standalone.zip) |
-| macOS 11+ · Apple Silicon | Apple Silicon DMG | [Download](https://helper.bob-api.com/downloads/AI-Helper-v1.0.88-macOS-aarch64.dmg) | [Download](https://github.com/TF49/AI-Helper/releases/download/v1.0.88/AI-Helper-v1.0.88-macOS-aarch64.dmg) |
-| macOS 11+ · Intel | Intel DMG | [Download](https://helper.bob-api.com/downloads/AI-Helper-v1.0.88-macOS-x64.dmg) | [Download](https://github.com/TF49/AI-Helper/releases/download/v1.0.88/AI-Helper-v1.0.88-macOS-x64.dmg) |
+| macOS 11+ · Apple Silicon | DMG or PKG | — | [Mac releases](https://github.com/d100000/AI-Helper/releases) |
+| macOS 11+ · Intel | Intel package pending | — | [Mac releases](https://github.com/d100000/AI-Helper/releases) |
 
 Windows needs Microsoft Edge WebView2 Runtime, which is preinstalled on most Windows 11 systems. On macOS, open the DMG for your processor and drag AI Helper to Applications. [Upstream release archive](https://github.com/TF49/AI-Helper/releases)
 
@@ -84,7 +84,7 @@ Windows needs Microsoft Edge WebView2 Runtime, which is preinstalled on most Win
 curl -fsSL https://raw.githubusercontent.com/d100000/AI-Helper/main/scripts/install-macos.sh -o install-macos.sh && /bin/bash install-macos.sh
 ```
 
-The installer detects your processor, verifies the download's SHA-256 checksum, and installs to `~/Applications` without `sudo`. On Apple Silicon it installs this repository's latest build ([releases](https://github.com/d100000/AI-Helper/releases)), which includes the simplified home page and macOS fixes; on Intel it installs the latest upstream release, which does not. Run it again to upgrade: this repository's builds do not update themselves. To update a copy in `/Applications`, quit AI Helper and run `/bin/bash install-macos.sh --install-dir /Applications`. [Installer source](./scripts/install-macos.sh)
+The installer selects a build for your processor from this repository, checks its SHA-256 digest, and installs it in `~/Applications` without `sudo`. Versions through `v1.0.88-macos.6` require one manual upgrade to a build with automatic updates. That build checks GitHub on launch and periodically while running. It verifies the release manifest and update package before installing and lets you choose when to restart. [Mac releases](https://github.com/d100000/AI-Helper/releases)
 
 ### Install from an Apple Silicon PKG
 
@@ -115,7 +115,7 @@ The PKG installs to `~/Applications` and has no Apple notarization. If Gatekeepe
 - **Account and usage** (with a Bob API account). Balance, keys and groups, per-channel success rate and TTFT, call logs.
 - **Skill plaza.** Adds ready-made skills (weekly report, meeting minutes, code review, commit message) to WorkBuddy, Codex / ChatGPT, Claude Code and DeepSeek Harness in one click, or only to the clients you tick. It copies a `SKILL.md` folder into each client's `skills/` directory and touches no config file; a same-named skill of your own is never overwritten, and one you edited is backed up before removal.
 - **Tray mode.** Closing the window keeps AI Helper and its bridges running in the system tray. The tray menu shows your balance and each configured client's status, and a system notification warns once when the balance runs low.
-- **Verified updates.** Checks the official site, a China mirror and GitHub Releases, and verifies signatures, SHA-256 and version order before installing.
+- **Mac updates.** The app checks this repository’s releases for a newer build compatible with your processor and verifies the publisher’s signatures before installation.
 
 ## Security & config
 
@@ -198,10 +198,12 @@ This repository's own macOS releases are Apple Silicon only and use tags `vX.Y.Z
 
 ```bash
 pnpm install
-RELEASE_TAG=v1.0.88-macos.3 bash scripts/package-macos.sh
+RELEASE_TAG=v1.0.88-macos.7 bash scripts/package-macos.sh
 ```
 
-The script runs `pnpm tauri build --target aarch64-apple-darwin --bundles app` with `AI_HELPER_RELEASE_TAG=v1.0.88-macos.3`, which compiles the tag into the app for its new-version notice. `SKIP_BUILD=1` reuses an existing build, which must carry the same tag. It then writes `AI-Helper-v1.0.88-macos.3-macOS-aarch64.dmg`, `AI-Helper-v1.0.88-macos.3-macOS-arm64.pkg` and `SHA256SUMS.txt` to `release/v1.0.88-macos.3/` (ad-hoc signed, not notarized). Create a published release (not a draft or prerelease) with that tag and upload the three files. `scripts/install-macos.sh` installs the highest `-macos.N` release that has the DMG and checksums, whichever release is marked latest. The release workflow skips `-macos.N` tags and never marks a fork's release as latest.
+The packaging script embeds the full release tag in the app. For example, `v1.0.88-macos.7` sorts after `v1.0.88-macos.6`. It signs the app archive and update manifest using the private key matching `src-tauri/macos-updater.pub`. Keep that key backed up outside the checkout. Its default location is `~/.config/ai-helper/macos-updater.key`. To use a different path or a password, set `AI_HELPER_MACOS_SIGNING_KEY_PATH` and `AI_HELPER_MACOS_SIGNING_KEY_PASSWORD`.
+
+Upload the complete contents of `release/<tag>/` to a published GitHub release with the same tag. The updater needs the architecture-specific `.app.tar.gz`, `latest.json` and `latest.json.sig`. Keep the DMG, PKG and checksums available for first-time installs and manual upgrades. Clients compare release tags numerically and skip drafts and prereleases. Apple notarization uses separate credentials.
 
 Released under the [MIT License](./LICENSE). Third-party licenses: [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md).
 

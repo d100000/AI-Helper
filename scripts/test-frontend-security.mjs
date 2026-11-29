@@ -187,6 +187,8 @@ class Harness {
         if (name === "sonner") return { toast: Object.fromEntries(["success", "warning", "error", "info"].map((kind) =>
           [kind, (...args) => env.notices.push([kind, ...args])])) };
         if (name.endsWith("/api") || name === "./api") return env.api;
+        if (name === "@tauri-apps/api/core") return { invoke: (...args) => env.invoke(...args) };
+        if (name.endsWith("/platform")) return { isMac: () => !!env.mac };
         if (name.endsWith("/useAuth")) return { useAuth: () => env.authContext };
         if (name.endsWith("/useAvatar")) return { AVATAR_ACCEPT: "image/*",
           useAvatar: () => ({ avatar: null, uploadAvatar: async () => {}, removeAvatar() {} }) };
@@ -220,14 +222,16 @@ class Harness {
       modules.set(relative, exports);
       return exports;
     };
-    const filename = component === "AccountBalanceCard" ? "src/components/AccountBalanceCard.tsx"
+    const updater = component === "useAppUpdater" || component === "ForceUpdateModal";
+    const filename = updater ? "src/components/ForceUpdateModal.tsx"
+      : component === "AccountBalanceCard" ? "src/components/AccountBalanceCard.tsx"
       : component === "PersonalCenterPanel" ? "src/components/account/PersonalCenterPanel.tsx"
       : component === "UsageLogsPanel" ? "src/components/account/UsageLogsPanel.tsx"
       : component === "BoundTokenGroupHost" ? "src/lib/useBoundTokenGroup.ts"
       : component === "AuthProvider" ? "src/lib/useAuth.tsx"
       : component === "TokenSelectModal" ? "src/components/auth/TokenSelectModal.tsx"
         : component === "ApiKeyInput" ? "src/components/ApiKeyInput.tsx" : "src/components/ChannelGroupMonitor.tsx";
-    this.fn = load(filename, component)[component];
+    this.fn = load(filename, updater ? undefined : component)[component];
     this.groupPricing = load("src/lib/groupPricing.ts");
     this.boundTokenGroup = load("src/lib/useBoundTokenGroup.ts");
   }
@@ -310,6 +314,124 @@ function findByTitle(tree, title) {
 
 const tests = [];
 const test = (name, run) => tests.push({ name, run });
+
+const macRelease = {
+  current_version: "1.0.88-macos.6", latest_version: "1.0.88-macos.7",
+  has_update: true, manifest_verified: true, source: "macos_github",
+};
+
+test("macOS checks at startup and every six hours, sharing a concurrent manual check and installing once", async () => {
+  const env = environment(), release = deferred(), install = deferred(), installed = [];
+  env.mac = true;
+  env.api.isTauri = true;
+  let queries = 0;
+  env.invoke = (command) => {
+    assert.equal(command, "check_for_updates");
+    queries++;
+    return queries === 1 ? { ...macRelease, has_update: false } : release.promise;
+  };
+  env.api.downloadAndInstallUpdate = (version) => { installed.push(version); return install.promise; };
+  const h = await ready("useAppUpdater", env);
+  env.advance(100); await settle(h);
+  assert.equal(queries, 1);
+  assert.equal(env.notices.length, 0);
+  env.advance(6 * 60 * 60 * 1000);
+  const manual = h.tree.checkForUpdates(true);
+  release.resolve(macRelease); await settle(h);
+  assert.equal(queries, 2);
+  assert.deepEqual(installed, [macRelease.latest_version]);
+  assert.equal(h.tree.phase, "downloading");
+  install.resolve(); await manual; await settle(h);
+  assert.equal(h.tree.phase, "ready");
+  assert.equal(h.tree.isManualChecking, false);
+  h.tree.handleClose(); await settle(h);
+  await h.tree.checkForUpdates(true); await settle(h);
+  assert.equal(h.tree.phase, "ready");
+  assert.equal(queries, 2);
+  h.unmount();
+  assert.equal(env.timers.size, 0);
+});
+
+test("macOS shows failed automatic installs and retries against the release channel", async () => {
+  const env = environment();
+  env.mac = env.api.isTauri = true;
+  env.invoke = async () => macRelease;
+  env.api.downloadAndInstallUpdate = async () => { throw new Error("安装失败"); };
+  const h = await ready("useAppUpdater", env);
+  env.advance(100); await settle(h);
+  assert.equal(h.tree.phase, "error");
+  const modal = await ready("ForceUpdateModal", env, {
+    ...h.tree, backendInfo: { ...macRelease, download_url: "https://example.com/old-channel",
+      candidate_mirrors: [{ name: "old-mirror", url: "https://example.com/old-mirror" }] },
+  });
+  const link = findByTitle(modal.tree, "在 GitHub Releases 页面查看");
+  assert.equal(link.props.href, "https://github.com/d100000/AI-Helper/releases/tag/v1.0.88-macos.7");
+  assert.equal(textOf(modal.tree).includes("old-mirror"), false);
+  link.props.onClick({ preventDefault() {} });
+  assert.equal(env.calls.get("openUrl")[0][0], link.props.href);
+  env.api.downloadAndInstallUpdate = async () => {};
+  h.tree.handleRetry(); await settle(h);
+  assert.equal(h.tree.phase, "ready");
+  let restarts = 0;
+  modal.render({ ...h.tree, onRestart: () => { restarts++; } });
+  env.advance(3000); await settle(modal);
+  assert.equal(restarts, 0);
+});
+
+test("macOS refuses unverified updates, keeps legacy releases manual and distinguishes missing packages", async () => {
+  const env = environment();
+  env.mac = env.api.isTauri = true;
+  let info = { ...macRelease, manifest_verified: undefined }, installs = 0;
+  env.invoke = async () => info;
+  env.api.downloadAndInstallUpdate = async () => { installs++; };
+  const h = await ready("useAppUpdater", env);
+  await h.tree.checkForUpdates(true); await settle(h);
+  assert.equal(h.tree.phase, "error");
+  info = { ...info, source: "notify_only", download_url: "https://example.com/old-channel" };
+  await h.tree.checkForUpdates(true); await settle(h);
+  env.notices.at(-1)[2].action.onClick();
+  assert.equal(env.calls.get("openUrl").at(-1)[0], "https://github.com/d100000/AI-Helper/releases/tag/v1.0.88-macos.7");
+  info = { ...info, source: "macos_no_package", has_update: false };
+  await h.tree.checkForUpdates(true); await settle(h);
+  assert.match(env.notices.at(-1)[2].description, /没有适用于这台 Mac/);
+  env.notices.at(-1)[2].action.onClick();
+  assert.equal(env.calls.get("openUrl").at(-1)[0], "https://github.com/d100000/AI-Helper/releases");
+  assert.equal(installs, 0);
+});
+
+test("offline macOS checks stay silent at startup and offer the fork release page on manual retry", async () => {
+  const env = environment();
+  env.mac = env.api.isTauri = true;
+  env.invoke = async () => { throw new Error("GitHub 无法连接"); };
+  const h = await ready("useAppUpdater", env);
+  env.advance(100); await settle(h);
+  assert.equal(h.tree.phase, "idle");
+  assert.equal(h.tree.isBootCheckComplete, true);
+  await h.tree.checkForUpdates(true); await settle(h);
+  assert.equal(h.tree.phase, "error");
+  const modal = await ready("ForceUpdateModal", env, h.tree);
+  assert.equal(findByTitle(modal.tree, "在 GitHub Releases 页面查看").props.href,
+    "https://github.com/d100000/AI-Helper/releases");
+  assert.match(textOf(modal.tree), /无法检查更新/);
+});
+
+test("Windows retains its release link, startup-only schedule and restart countdown", async () => {
+  const env = environment();
+  env.api.isTauri = true;
+  let queries = 0, restarts = 0;
+  env.invoke = async () => { queries++; return { has_update: false, source: "self_update_disabled" }; };
+  const h = await ready("useAppUpdater", env);
+  env.advance(100); await settle(h);
+  env.advance(24 * 60 * 60 * 1000); await settle(h);
+  assert.equal(queries, 1);
+  const modal = await ready("ForceUpdateModal", env, { phase: "error", backendInfo: null });
+  assert.equal(findByTitle(modal.tree, "在 GitHub Releases 页面查看").props.href,
+    "https://github.com/TF49/AI-Helper/releases/latest");
+  modal.render({ phase: "ready", onRestart: () => { restarts++; } });
+  env.advance(1000); await settle(modal);
+  env.advance(1000); await settle(modal);
+  assert.equal(restarts, 1);
+});
 
 const rawWallet = (extra = {}) => {
 

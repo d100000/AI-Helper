@@ -36,127 +36,11 @@ pub struct CandidateMirror {
     pub url: String,
 }
 
-/// Whether the app may update itself.
-///
-/// This repository publishes its own macOS builds (tags `vX.Y.Z-macos.N`)
-/// with changes upstream does not have. The updater below only knows
-/// upstream's endpoints and signing key, so an "update" would replace such a
-/// build with an upstream one and silently drop those changes. Until this
-/// repository has a signed update channel of its own, updates are installed
-/// by running `scripts/install-macos.sh` again.
+/// The fork's macOS updater is separate from the upstream signed update channel.
 pub const SELF_UPDATE_ENABLED: bool = false;
 
-/// 本仓库发布的 Apple 芯片版本所在的仓库；构建时由打包脚本设置
-/// `AI_HELPER_RELEASE_TAG`（如 `v1.0.88-macos.3`），没设置时按 `-macos.0` 比较。
-const FORK_RELEASES_API: &str =
-    "https://api.github.com/repos/d100000/AI-Helper/releases?per_page=30";
-const FORK_RELEASE_TAG: &str = match option_env!("AI_HELPER_RELEASE_TAG") {
-    Some(tag) => tag,
-    None => "",
-};
-
-/// `((X, Y, Z), N)`，可直接比较大小。
-type ForkBuild = ((u64, u64, u64), u64);
-
-/// 解析 `vX.Y.Z-macos.N`，返回 ((X, Y, Z), N)。
-pub fn parse_fork_tag(tag: &str) -> Option<ForkBuild> {
-    let rest = tag.trim().strip_prefix('v')?;
-    let (version, build) = rest.split_once("-macos.")?;
-    let mut parts = version.split('.').map(|part| part.parse::<u64>().ok());
-    let triple = (parts.next()??, parts.next()??, parts.next()??);
-    if parts.next().is_some() {
-        return None;
-    }
-    Some((triple, build.parse().ok()?))
-}
-
-fn current_fork_build() -> ForkBuild {
-    parse_fork_tag(FORK_RELEASE_TAG).unwrap_or_else(|| {
-        let mut parts = CURRENT_VERSION
-            .split('.')
-            .map(|part| part.parse::<u64>().unwrap_or(0));
-        (
-            (
-                parts.next().unwrap_or(0),
-                parts.next().unwrap_or(0),
-                parts.next().unwrap_or(0),
-            ),
-            0,
-        )
-    })
-}
-
-#[derive(Debug, Deserialize)]
-struct GithubRelease {
-    tag_name: String,
-    #[serde(default)]
-    draft: bool,
-    #[serde(default)]
-    prerelease: bool,
-    #[serde(default)]
-    html_url: String,
-    #[serde(default)]
-    body: Option<String>,
-    #[serde(default)]
-    published_at: Option<String>,
-}
-
-/// 从发布列表里挑出比当前构建新的最新正式版本。
-fn newest_fork_release(
-    releases: Vec<GithubRelease>,
-    current: ForkBuild,
-) -> Option<(GithubRelease, ForkBuild)> {
-    releases
-        .into_iter()
-        .filter(|release| !release.draft && !release.prerelease)
-        .filter(|release| {
-            release
-                .html_url
-                .starts_with("https://github.com/d100000/AI-Helper/")
-        })
-        .filter_map(|release| parse_fork_tag(&release.tag_name).map(|parsed| (release, parsed)))
-        .filter(|(_, parsed)| *parsed > current)
-        .max_by_key(|(_, parsed)| *parsed)
-}
-
-/// 不能应用内更新时，只检查有没有新版本并给出下载页面（不下载、不安装）。
-/// 结果的 `source` 为 `notify_only`，前端据此只提示，不走自动安装。
-pub async fn check_new_version_notice() -> UpdateInfo {
-    let mut info = no_update_available();
-    // 本仓库只发布 Apple 芯片的 macOS 版本，其他平台的包不在这里
-    if !(cfg!(target_os = "macos") && cfg!(target_arch = "aarch64")) {
-        return info;
-    }
-    let current = current_fork_build();
-    let Ok(client) = create_client(Duration::from_secs(8)) else {
-        return info;
-    };
-    let response = client
-        .get(FORK_RELEASES_API)
-        .header("Accept", "application/vnd.github+json")
-        .send()
-        .await;
-    let Ok(response) = response else {
-        return info;
-    };
-    if !response.status().is_success() {
-        return info;
-    }
-    let Ok(releases) = response.json::<Vec<GithubRelease>>().await else {
-        return info;
-    };
-    if let Some((release, _)) = newest_fork_release(releases, current) {
-        info.latest_version = release.tag_name.trim_start_matches('v').to_string();
-        info.has_update = true;
-        info.download_url = release.html_url;
-        info.release_notes = release.body.unwrap_or_default();
-        info.published_at = release.published_at.unwrap_or_default();
-        info.source = Some("notify_only".to_string());
-    }
-    info
-}
-
 /// What the update check reports while self-update is off: nothing newer.
+#[cfg(not(target_os = "macos"))]
 pub fn no_update_available() -> UpdateInfo {
     let current = env!("CARGO_PKG_VERSION").to_string();
     UpdateInfo {
@@ -1205,46 +1089,5 @@ mod tests {
             Some("a1b2c3d4e5f67890123456789abcdef0123456789abcdef0123456789abcdef0".to_string())
         );
         assert_eq!(parse_expected_hash(sample, "NonExistent.exe"), None);
-    }
-}
-
-#[cfg(test)]
-mod fork_release_tests {
-    use super::*;
-
-    fn release(tag: &str, draft: bool) -> GithubRelease {
-        GithubRelease {
-            tag_name: tag.into(),
-            draft,
-            prerelease: false,
-            html_url: format!("https://github.com/d100000/AI-Helper/releases/tag/{tag}"),
-            body: None,
-            published_at: None,
-        }
-    }
-
-    #[test]
-    fn parses_only_fork_tags() {
-        assert_eq!(parse_fork_tag("v1.0.88-macos.2"), Some(((1, 0, 88), 2)));
-        assert_eq!(parse_fork_tag("v1.0.88"), None);
-        assert_eq!(parse_fork_tag("v1.0-macos.2"), None);
-        assert_eq!(parse_fork_tag("1.0.88-macos.2"), None);
-    }
-
-    #[test]
-    fn picks_the_newest_published_build_above_the_current_one() {
-        let current = ((1, 0, 88), 2);
-        let found = newest_fork_release(
-            vec![
-                release("v1.0.88-macos.2", false),
-                release("v1.0.88-macos.3", false),
-                release("v1.0.89-macos.1", true),
-                release("v1.0.88", false),
-            ],
-            current,
-        )
-        .unwrap();
-        assert_eq!(found.0.tag_name, "v1.0.88-macos.3");
-        assert!(newest_fork_release(vec![release("v1.0.88-macos.2", false)], current).is_none());
     }
 }

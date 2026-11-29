@@ -34,8 +34,6 @@ fn load_env_file(path: &std::path::Path) {
 
 fn main() {
     tauri_build::build();
-    // 本仓库自己发布的 macOS 版本号（如 v1.0.88-macos.3），用于提示新版本
-    println!("cargo:rerun-if-env-changed=AI_HELPER_RELEASE_TAG");
 
     let manifest_dir = std::path::PathBuf::from(
         std::env::var("CARGO_MANIFEST_DIR").expect("missing CARGO_MANIFEST_DIR"),
@@ -44,6 +42,25 @@ fn main() {
     // 自动加载本地 .env（根目录或 src-tauri），编译期无缝注入并规避 Git 提交泄露
     load_env_file(&manifest_dir.join("../.env"));
     load_env_file(&manifest_dir.join(".env"));
+
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        println!("cargo:rerun-if-env-changed=AI_HELPER_RELEASE_TAG");
+        let prefix = format!("v{}-macos.", env!("CARGO_PKG_VERSION"));
+        let tag = std::env::var("AI_HELPER_RELEASE_TAG")
+            .ok()
+            .filter(|tag| !tag.is_empty())
+            .unwrap_or_else(|| format!("{prefix}0"));
+        let valid = tag.strip_prefix(&prefix).is_some_and(|revision| {
+            revision
+                .parse::<u64>()
+                .is_ok_and(|n| n.to_string() == revision)
+        });
+        assert!(
+            valid,
+            "AI_HELPER_RELEASE_TAG must be {prefix}<numeric revision>"
+        );
+        println!("cargo:rustc-env=AI_HELPER_FORK_BUILD=AI_HELPER_FORK_BUILD[{tag}]");
+    }
 
     // Windows: Embed Common Controls v6 manifest for test binaries
     #[cfg(target_os = "windows")]

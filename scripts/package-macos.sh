@@ -8,13 +8,11 @@ set -euo pipefail
 #   v<version>-macos.N: this repository's own Apple Silicon build. Runs
 #     `pnpm tauri build --target aarch64-apple-darwin --bundles app` with
 #     AI_HELPER_RELEASE_TAG=<tag> (compiled into the app for its new-version
-#     notice; SKIP_BUILD=1 reuses an existing build, which must carry the same
-#     tag), then packages the .app into the assets scripts/install-macos.sh
-#     expects:
-#       AI-Helper-<tag>-macOS-aarch64.dmg, AI-Helper-<tag>-macOS-arm64.pkg,
-#       SHA256SUMS.txt
-#     The app is ad-hoc signed (no Apple notarization) and gets no updater
-#     signature: in-app updates are off in these builds.
+#     notice; SKIP_BUILD=1 reuses an existing build with the same tag and
+#     updater public key). Produces the DMG, PKG, signed update archive,
+#     latest.json, latest.json.sig and SHA256SUMS.txt in release/<tag>.
+#     AI_HELPER_MACOS_SIGNING_KEY_PATH selects the fork's updater signing key;
+#     AI_HELPER_MACOS_SIGNING_KEY_PASSWORD supplies its optional passphrase.
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PACKAGE_JSON="$REPO_ROOT/package.json"
@@ -36,7 +34,7 @@ TARGET="${2:-aarch64-apple-darwin}"
 
 # vX.Y.Z-macos.N, where X.Y.Z is the configured version.
 FORK_BUILD=false
-if [[ "$TAG" == "v$VERSION-macos."* && "${TAG#"v$VERSION-macos."}" =~ ^[0-9]+$ ]]; then
+if [[ "$TAG" == "v$VERSION-macos."* && "${TAG#"v$VERSION-macos."}" =~ ^(0|[1-9][0-9]*)$ ]]; then
   FORK_BUILD=true
 fi
 
@@ -66,17 +64,25 @@ if [[ "$FORK_BUILD" == true ]]; then
   ASSET_ROOT="$REPO_ROOT/release/$TAG"
   DMG_NAME="AI-Helper-$TAG-macOS-aarch64.dmg"
   PKG_NAME="AI-Helper-$TAG-macOS-arm64.pkg"
+  ARCHIVE_NAME="AI-Helper-$TAG-macOS-$ARCH_NAME.app.tar.gz"
+  SIGNING_KEY_PATH="${AI_HELPER_MACOS_SIGNING_KEY_PATH:-$HOME/.config/ai-helper/macos-updater.key}"
+  PUBLIC_KEY="$REPO_ROOT/src-tauri/macos-updater.pub"
+  if [[ ! -f "$SIGNING_KEY_PATH" || ! -s "$PUBLIC_KEY" ]]; then
+    echo "The fork's signing key and src-tauri/macos-updater.pub are required for an update release." >&2
+    exit 1
+  fi
+  [[ "$SIGNING_KEY_PATH" == /* ]] || SIGNING_KEY_PATH="$PWD/$SIGNING_KEY_PATH"
 
   # The app compiles AI_HELPER_RELEASE_TAG in (src-tauri/build.rs reruns when
   # it changes) and compares it with newer -macos.N releases.
-  export AI_HELPER_RELEASE_TAG="$TAG"
   APP_CANDIDATES=("$REPO_ROOT/src-tauri/target/$TARGET/release/bundle/macos/$PRODUCT_NAME.app")
   if [[ "${SKIP_BUILD:-}" == 1 ]]; then
     # A plain build on an Apple Silicon Mac writes target/release/... The
     # bundle's version, architecture and embedded tag are checked below.
     APP_CANDIDATES+=("$REPO_ROOT/src-tauri/target/release/bundle/macos/$PRODUCT_NAME.app")
   else
-    (cd "$REPO_ROOT" && pnpm tauri build --target "$TARGET" --bundles app)
+    # The final signed app is archived below, after codesign.
+    (cd "$REPO_ROOT" && AI_HELPER_RELEASE_TAG="$TAG" pnpm tauri build --target "$TARGET" --bundles app --config '{"bundle":{"createUpdaterArtifacts":false}}')
   fi
   APP_SOURCE=""
   for candidate in "${APP_CANDIDATES[@]}"; do
@@ -91,6 +97,7 @@ if [[ "$FORK_BUILD" == true ]]; then
   WORK_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/ai-helper-fork-package.XXXXXX")"
   MOUNT_POINT="$WORK_ROOT/mounted"
   DMG_MOUNTED=false
+  NEXT_RELEASE=""
   cleanup_fork_package() {
     if [[ "$DMG_MOUNTED" == true ]] &&
       ! hdiutil detach "$MOUNT_POINT" >/dev/null 2>&1 &&
@@ -98,6 +105,7 @@ if [[ "$FORK_BUILD" == true ]]; then
       echo "Could not detach validation mount: $MOUNT_POINT" >&2
       return
     fi
+    if [[ -n "$NEXT_RELEASE" ]]; then rm -rf -- "$NEXT_RELEASE"; fi
     rm -rf -- "$WORK_ROOT"
   }
   trap cleanup_fork_package EXIT
@@ -131,12 +139,18 @@ if [[ "$FORK_BUILD" == true ]]; then
   ditto "$APP_SOURCE" "$STAGED_APP"
   check_app_bundle "$STAGED_APP"
   STAGED_BINARY="$STAGED_APP/Contents/MacOS/$(plutil -extract CFBundleExecutable raw -o - "$STAGED_APP/Contents/Info.plist")"
-  if ! LC_ALL=C grep -aqF "$TAG" "$STAGED_BINARY"; then
+  if ! LC_ALL=C grep -aqF -- "AI_HELPER_FORK_BUILD[$TAG]" "$STAGED_BINARY"; then
     echo "The app was not built with AI_HELPER_RELEASE_TAG=$TAG. Rebuild without SKIP_BUILD=1." >&2
     exit 1
   fi
-  # Ad-hoc signature: required for arm64 code, no Apple Developer ID involved.
-  codesign --force --deep --sign - "$STAGED_APP"
+  if ! LC_ALL=C grep -aqF -- "$(cat "$PUBLIC_KEY")" "$STAGED_BINARY"; then
+    echo "The app does not contain the fork's updater public key. Rebuild it before packaging." >&2
+    exit 1
+  fi
+  # Preserve an existing distribution identity and its notarization ticket.
+  if ! codesign -dv --verbose=2 "$STAGED_APP" 2>&1 | grep '^Authority=' >/dev/null; then
+    codesign --force --deep --sign - "$STAGED_APP"
+  fi
   codesign --verify --deep --strict "$STAGED_APP"
 
   # DMG: the app plus an Applications link to drag it onto.
@@ -184,10 +198,70 @@ DISTRIBUTION
     exit 1
   fi
 
-  mkdir -p "$ASSET_ROOT"
-  rm -f "$ASSET_ROOT/$DMG_NAME" "$ASSET_ROOT/$DMG_NAME.sig" "$ASSET_ROOT/$PKG_NAME" "$ASSET_ROOT/SHA256SUMS.txt"
-  cp "$WORK_ROOT/$DMG_NAME" "$WORK_ROOT/$PKG_NAME" "$ASSET_ROOT/"
-  (cd "$ASSET_ROOT" && shasum -a 256 "$DMG_NAME" "$PKG_NAME" >SHA256SUMS.txt)
+  # Tauri's macOS updater strips the single top-level .app directory when
+  # extracting. AppleDouble files outside the bundle would corrupt that layout.
+  COPYFILE_DISABLE=1 /usr/bin/tar --no-mac-metadata --no-xattrs --no-acls --no-fflags \
+    -czf "$WORK_ROOT/$ARCHIVE_NAME" -C "$WORK_ROOT/dmg-root" "$PRODUCT_NAME.app"
+
+  sign_and_verify() {
+    local payload="$1"
+    (
+      cd "$REPO_ROOT"
+      unset TAURI_PRIVATE_KEY TAURI_PRIVATE_KEY_PATH
+      TAURI_PRIVATE_KEY_PASSWORD="${AI_HELPER_MACOS_SIGNING_KEY_PASSWORD:-}" \
+        pnpm exec tauri signer sign --private-key-path "$SIGNING_KEY_PATH" "$payload" >/dev/null
+      cargo run --quiet --locked --manifest-path "$REPO_ROOT/src-tauri/Cargo.toml" \
+        --example verify-update-artifact -- "$payload" "$payload.sig" "$PUBLIC_KEY"
+    )
+  }
+  sign_and_verify "$WORK_ROOT/$ARCHIVE_NAME"
+  node - "$TAG" "$ARCH_NAME" "$ARCHIVE_NAME" "$WORK_ROOT" <<'MANIFEST'
+const fs = require('node:fs');
+const path = require('node:path');
+const [tag, arch, name, directory] = process.argv.slice(2);
+const platform = arch === 'x64' ? 'darwin-x86_64' : 'darwin-aarch64';
+const signature = fs.readFileSync(path.join(directory, name + '.sig'), 'utf8').trim();
+const url = `https://github.com/d100000/AI-Helper/releases/download/${tag}/${name}`;
+const manifest = {
+  version: tag.slice(1),
+  pub_date: new Date().toISOString(),
+  platforms: { [platform]: { url, signature } },
+};
+fs.writeFileSync(path.join(directory, 'latest.json'), JSON.stringify(manifest, null, 2) + '\n');
+MANIFEST
+  sign_and_verify "$WORK_ROOT/latest.json"
+  PAYLOADS=("$DMG_NAME" "$PKG_NAME" "$ARCHIVE_NAME" latest.json latest.json.sig)
+  (cd "$WORK_ROOT" && shasum -a 256 "${PAYLOADS[@]}" >SHA256SUMS.txt)
+
+  # Publish one complete set on the release volume. Preserve any additional
+  # files already in the directory; a failed retry leaves the previous set.
+  mkdir -p "$REPO_ROOT/release"
+  NEXT_RELEASE="$(mktemp -d "$REPO_ROOT/release/.$TAG.XXXXXX")"
+  if [[ -L "$ASSET_ROOT" || ( -e "$ASSET_ROOT" && ! -d "$ASSET_ROOT" ) ]]; then
+    echo "Unexpected release destination: $ASSET_ROOT" >&2
+    exit 1
+  fi
+  if [[ -d "$ASSET_ROOT" ]]; then ditto "$ASSET_ROOT" "$NEXT_RELEASE"; fi
+  rm -f -- "$NEXT_RELEASE/$DMG_NAME.sig" "$NEXT_RELEASE/$ARCHIVE_NAME.sig"
+  for name in "${PAYLOADS[@]}" SHA256SUMS.txt; do
+    rm -f -- "$NEXT_RELEASE/$name"
+    cp "$WORK_ROOT/$name" "$NEXT_RELEASE/$name"
+  done
+  /usr/bin/python3 - "$NEXT_RELEASE" "$ASSET_ROOT" <<'PUBLISH'
+import ctypes
+import os
+import sys
+
+staged, destination = sys.argv[1:]
+if not os.path.exists(destination):
+    os.rename(staged, destination)
+else:
+    # Darwin's RENAME_SWAP works for nonempty directories on the same volume.
+    libc = ctypes.CDLL(None, use_errno=True)
+    if libc.renamex_np(os.fsencode(staged), os.fsencode(destination), 2):
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error), destination)
+PUBLISH
   echo "Packaged Apple Silicon release $TAG:"
   ls -la "$ASSET_ROOT"
   cat "$ASSET_ROOT/SHA256SUMS.txt"

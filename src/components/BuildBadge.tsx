@@ -5,7 +5,7 @@ declare const __APP_BUILD_TIME__: string | undefined;
 declare const __APP_RELEASE_TAG__: string | undefined;
 
 const buildTime = typeof __APP_BUILD_TIME__ === "string" ? __APP_BUILD_TIME__ : "";
-const releaseTag = typeof __APP_RELEASE_TAG__ === "string" ? __APP_RELEASE_TAG__ : "";
+export const releaseTag = typeof __APP_RELEASE_TAG__ === "string" ? __APP_RELEASE_TAG__ : "";
 
 /** 构建时间按本机时区显示，例如 2026-11-29 01:20 */
 export function formatBuildTime(iso: string): string {

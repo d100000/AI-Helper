@@ -17,6 +17,8 @@ mod feedback;
 mod image_fetch;
 mod installer_download;
 mod instance_auth;
+#[cfg(target_os = "macos")]
+mod macos_updater;
 mod model_fetch;
 mod model_limits;
 mod network;
@@ -434,22 +436,37 @@ fn delete_workbuddy_model(
 
 #[tauri::command]
 async fn check_for_updates() -> Result<updater::UpdateInfo, String> {
-    if !updater::SELF_UPDATE_ENABLED {
-        // 不能应用内更新：只查有没有新版本，给出下载页面
-        return Ok(updater::check_new_version_notice().await);
+    if updater::SELF_UPDATE_ENABLED && !cfg!(target_os = "macos") {
+        return updater::check_for_updates().await;
     }
-    updater::check_for_updates().await
+    #[cfg(target_os = "macos")]
+    {
+        macos_updater::check().await
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Ok(updater::no_update_available())
+    }
 }
 
 #[tauri::command]
 async fn download_and_install_update(
+    app: tauri::AppHandle,
     version: String,
     on_event: tauri::ipc::Channel<updater::UpdateDownloadEvent>,
 ) -> Result<(), String> {
-    if !updater::SELF_UPDATE_ENABLED {
-        return Err("这个版本不支持应用内更新，请重新运行安装脚本来升级".to_string());
+    if updater::SELF_UPDATE_ENABLED && !cfg!(target_os = "macos") {
+        return updater::download_and_install_update(version, on_event).await;
     }
-    updater::download_and_install_update(version, on_event).await
+    #[cfg(target_os = "macos")]
+    {
+        macos_updater::download_and_install(app, version, on_event).await
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = app;
+        Err("这个版本不支持应用内更新，请重新运行安装脚本来升级".to_string())
+    }
 }
 
 #[tauri::command]

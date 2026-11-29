@@ -24,7 +24,7 @@
   <a href="https://helper.bob-api.com">🌐 官方网站</a> ·
   <a href="https://helper.bob-api.com/guides/">📖 使用教程</a> ·
   <a href="./README.md">🇬🇧 English</a> ·
-  <a href="https://github.com/TF49/AI-Helper/releases/latest">📥 下载最新版</a> ·
+  <a href="#下载与安装">📥 下载最新版</a> ·
   <a href="./docs/releases/">📋 更新日志</a> ·
   <a href="https://github.com/TF49/AI-Helper/issues">🐞 问题反馈</a>
 </p>
@@ -86,12 +86,12 @@
 
 上游最新稳定版本 **<!--ver-->v1.0.88<!--/ver-->**
 
-| 平台 | 安装包 | 官网 | 上游 GitHub |
+| 平台 | 安装包 | 镜像 | GitHub 下载 |
 | --- | --- | --- | --- |
 | Windows 10/11 x64 | 安装版 `Setup.exe` | [下载](https://helper.bob-api.com/downloads/AI-Helper-v1.0.88-Windows-x64-Setup.exe) | [下载](https://github.com/TF49/AI-Helper/releases/download/v1.0.88/AI-Helper-v1.0.88-Windows-x64-Setup.exe) |
 | Windows 10/11 x64 | 便携版 `Standalone.zip` | [下载](https://helper.bob-api.com/downloads/AI-Helper-v1.0.88-Windows-x64-Standalone.zip) | [下载](https://github.com/TF49/AI-Helper/releases/download/v1.0.88/AI-Helper-v1.0.88-Windows-x64-Standalone.zip) |
-| macOS 11+ · Apple 芯片 | Apple Silicon DMG | [下载](https://helper.bob-api.com/downloads/AI-Helper-v1.0.88-macOS-aarch64.dmg) | [下载](https://github.com/TF49/AI-Helper/releases/download/v1.0.88/AI-Helper-v1.0.88-macOS-aarch64.dmg) |
-| macOS 11+ · Intel 芯片 | Intel DMG | [下载](https://helper.bob-api.com/downloads/AI-Helper-v1.0.88-macOS-x64.dmg) | [下载](https://github.com/TF49/AI-Helper/releases/download/v1.0.88/AI-Helper-v1.0.88-macOS-x64.dmg) |
+| macOS 11+ · Apple 芯片 | DMG 或 PKG | — | [Mac 发布页](https://github.com/d100000/AI-Helper/releases) |
+| macOS 11+ · Intel 芯片 | 待发布 Intel 包 | — | [Mac 发布页](https://github.com/d100000/AI-Helper/releases) |
 
 Windows 版依赖 Microsoft Edge WebView2 Runtime，Windows 11 通常已预装。macOS 用户打开对应芯片的 DMG 后，将 AI Helper 拖到「应用程序」。[官网下载与加速镜像](https://helper.bob-api.com/#downloads) · [上游所有版本](https://github.com/TF49/AI-Helper/releases)
 
@@ -101,7 +101,7 @@ Windows 版依赖 Microsoft Edge WebView2 Runtime，Windows 11 通常已预装�
 curl -fsSL https://raw.githubusercontent.com/d100000/AI-Helper/main/scripts/install-macos.sh -o install-macos.sh && /bin/bash install-macos.sh
 ```
 
-脚本会自动识别芯片类型并验证下载文件的 SHA-256。默认安装到 `~/Applications`，无需 `sudo`。Apple 芯片安装的是本仓库的最新构建（见 [Releases](https://github.com/d100000/AI-Helper/releases)），包含简化后的首页和 macOS 上的修复；Intel 芯片安装的是上游最新稳定版，不包含这些改动。本仓库的构建不会自动更新，升级时重新运行这条命令即可。若要更新 `/Applications` 中的应用，请先退出 AI Helper，然后运行 `/bin/bash install-macos.sh --install-dir /Applications`。[安装脚本源码](./scripts/install-macos.sh)
+脚本从本仓库选择适合当前芯片的版本，校验 SHA-256，默认安装到 `~/Applications`，无需 `sudo`。使用 `v1.0.88-macos.6` 或更早版本时，需先手动升级一次。支持自动更新的版本会在启动时和运行期间定期检查 GitHub，验证清单和安装包签名后自动安装。你可以立即重启应用，也可以留到下次启动时生效。[Mac 发布页](https://github.com/d100000/AI-Helper/releases)
 
 ### Apple 芯片 Mac 的离线 PKG 安装
 
@@ -189,7 +189,7 @@ Accio Work Bridge 负责模型列表、聊天、图像生成、Responses API 和
 
 ### 更新与故障反馈 🔄
 
-更新器依次检查官网、国内镜像和 GitHub Release，并验证签名、版本序列和 SHA-256；失败时可以切换来源重试。客户端内置反馈入口，可附带诊断信息。
+macOS 会从本仓库的 GitHub Releases 检查适合当前芯片的新构建，按完整标签比较版本。自动安装前会验证发布清单和应用归档的签名。客户端内置反馈入口，可附带诊断信息。
 
 <details>
 <summary>配置流程图</summary>
@@ -224,7 +224,7 @@ AI Helper 会修改本地 Agent 配置，因此写入和凭据流向是项目的
 - 🌉 **本地 Bridge 防护**：Accio Work Bridge 使用实例令牌、Host / Origin 校验、速率限制与载荷上限。Cursor Bridge 在每条连接的第一个请求上根据对端端口找到发起进程，只接受与 AI Helper 属于同一系统用户的进程（Windows 比较进程令牌 SID，Linux 读取 `/proc/net/tcp`，macOS 使用 libproc），无法确认时一律拒绝，并叠加 Host / Origin 与 Content-Type 校验。
 - 📂 **Cursor Agent 工作区授权**：Agent 只以 Cursor 提供的工作区目录为根，拒绝磁盘根目录、用户主目录本身和 `~/.ai-helper`。读取无需授权；写入、替换、新建目录和删除必须先在 Cursor 面板的「Agent 工作区授权」中允许对应工作区（保存在 `~/.ai-helper/agent_workspaces.json`，可随时撤销）。删除只会移入系统回收站，任何 `.git` 目录都禁止修改。
 - 📡 **遥测加密传输**：客户端诊断与故障上报经 `https://monitor.bob-api.com` 以 HTTPS 发送。
-- ✅ **可信更新**：更新清单和安装包经过签名、SHA-256 与防回滚检查后才会进入安装流程。
+- ✅ **可信更新**：macOS 会验证发布清单与更新包的签名，并拒绝自动安装旧版本。
 
 安全审查与修复记录见 [docs/security](./docs/security/)，漏洞报告方式见 [SECURITY.md](./SECURITY.md)。
 
@@ -364,10 +364,12 @@ pnpm build
 
 ```bash
 pnpm install
-RELEASE_TAG=v1.0.88-macos.3 bash scripts/package-macos.sh
+RELEASE_TAG=v1.0.88-macos.7 bash scripts/package-macos.sh
 ```
 
-脚本会带上 `AI_HELPER_RELEASE_TAG=v1.0.88-macos.3` 执行 `pnpm tauri build --target aarch64-apple-darwin --bundles app`，把标签编译进应用，用于提示新版本；`SKIP_BUILD=1` 可复用已有构建，但该构建必须带同一标签，否则脚本会报错。`release/v1.0.88-macos.3/` 下会生成 `AI-Helper-v1.0.88-macos.3-macOS-aarch64.dmg`、`AI-Helper-v1.0.88-macos.3-macOS-arm64.pkg` 和 `SHA256SUMS.txt`（ad-hoc 签名，无 Apple 公证）。用这个标签新建一个正式 Release（不要勾选草稿或预发布），上传这三个文件。`scripts/install-macos.sh` 会选版本号最高、带 DMG 和校验文件的 `-macos.N` 正式版本，不看「Latest」。Release 工作流会跳过 `-macos.N` 标签，在 fork 中运行时也不会把发布标记为 Latest。
+打包脚本将完整标签写入应用。例如，`v1.0.88-macos.7` 高于 `v1.0.88-macos.6`。脚本使用与 `src-tauri/macos-updater.pub` 匹配的私钥签署更新包和清单。请在仓库外备份私钥。默认位置为 `~/.config/ai-helper/macos-updater.key`，也可通过 `AI_HELPER_MACOS_SIGNING_KEY_PATH` 指定路径。加密私钥的密码用 `AI_HELPER_MACOS_SIGNING_KEY_PASSWORD` 提供。
+
+发布时，将 `release/<标签>/` 中的全部文件上传到同名的 GitHub 正式版本。自动更新读取对应架构的 `.app.tar.gz`、`latest.json` 和 `latest.json.sig`。DMG、PKG 和 SHA-256 校验文件供首次安装或手动升级使用。客户端按标签中的数字选择版本，并跳过草稿和预发布版本。Apple 公证使用独立的凭据。
 
 ### 技术架构
 

@@ -5,9 +5,9 @@
  *   1. 应用启动静默检测（毫秒级延时，2.5s 超时强制放行不阻断用户启动）
  *   2. 无更新 → 完全静默，不弹窗、不打扰用户
  *   3. 发现更新 → 立即展示更新卡片，并自动调用 Rust 强化版多源容灾下载器
- *   4. 容灾降级 → 官方直链、ghfast、gh-proxy、ghproxy.net 自动竞速探测；若某源受限自动秒级切换至下一可用镜像
+ *   4. macOS 从 d100000/AI-Helper 检查更新；Windows 支持多源镜像
  *   5. 下载进度实时显示（百分比 + 已下载字节 / 总字节 + 当前连接通道）
- *   6. 安装完成 → 提示"更新已准备就绪"，提供"立即重启生效"（或 2s 后自动重启）
+ *   6. 安装完成 → macOS 可立即重启或稍后生效；Windows 提供倒计时重启
  *   7. 异常处理 → 显示错误信息，提供重试按键与全部多通道高速下载入口
  *   8. 状态栏手动触发 → 点击"检查更新"若已是最新版则通过 Toast 明确提示
  */
@@ -69,14 +69,26 @@ function formatBytes(bytes: number): string {
   return `${(bytes / Math.pow(k, i)).toFixed(1)} ${sizes[i]}`;
 }
 
-const GITHUB_RELEASES_URL = "https://github.com/TF49/AI-Helper/releases/latest";
+const MACOS_RELEASES_URL = "https://github.com/d100000/AI-Helper/releases";
+const MACOS_CHECK_INTERVAL = 6 * 60 * 60 * 1000;
 
-function getAcceleratedDownloadUrls(version?: string) {
+function releasePage(info: BackendUpdateInfo | null) {
+  if (!isMac()) {
+    return info?.download_url || "https://github.com/TF49/AI-Helper/releases/latest";
+  }
+  const version = info?.latest_version;
+  return info?.has_update && version && /^\d+\.\d+\.\d+-macos\.\d+$/.test(version)
+    ? `${MACOS_RELEASES_URL}/tag/v${version}`
+    : MACOS_RELEASES_URL;
+}
+
+function getDownloadMirrors(info: BackendUpdateInfo | null) {
+  if (isMac()) return [];
+  if (info?.candidate_mirrors?.length) return info.candidate_mirrors;
+  const version = info?.latest_version;
   if (!version) return [];
   const cleanVer = version.replace(/^v/, "");
-  const setupName = isMac()
-    ? `AI-Helper-v${cleanVer}-macOS.dmg`
-    : `AI-Helper-v${cleanVer}-Windows-x64-Setup.exe`;
+  const setupName = `AI-Helper-v${cleanVer}-Windows-x64-Setup.exe`;
   return [
     {
       name: "阿里云 OSS 高速通道",
@@ -118,37 +130,34 @@ export function useAppUpdater() {
 
   const downloadStarted = useRef(false);
   const hasBootChecked = useRef(false);
+  const activeCheck = useRef<Promise<void> | null>(null);
+  const manualRequested = useRef(false);
 
-  /**
-   * 执行检查与下载流程
-   * @param manual 是否为用户手动点击检查更新
-   */
-  const checkForUpdates = useCallback(async (manual = false) => {
-    if (!isTauri) {
-      setIsBootCheckComplete(true);
-      if (manual) {
-        setIsManualChecking(false);
-        toast.info("当前运行于 Web 浏览器预览环境");
-      }
-      return;
-    }
-    if (downloadStarted.current) return;
-
-    if (manual) {
-      setIsManualChecking(true);
-    }
+  const runCheck = useCallback(async () => {
     setErrorMessage("");
+    setBackendInfo(null);
+    let foundUpdate = false;
 
     try {
-      // Step 1: 调用 Rust 后端多源版本检测（updater.json -> GitHub API -> Raw -> jsDelivr）
       const info = await invoke<BackendUpdateInfo>("check_for_updates");
+      setIsBootCheckComplete(true);
+      const manual = manualRequested.current;
+
+      if (info.source === "macos_no_package") {
+        setPhase("idle");
+        if (manual) {
+          toast.info(`当前版本 v${info.current_version}`, {
+            description: "发布页暂时没有适用于这台 Mac 的更新包。",
+            action: { label: "查看发布页", onClick: () => void openUrl(releasePage(info)) },
+          });
+        }
+        return;
+      }
 
       // 这个版本不在应用内更新，但有新版本：只提示并给出下载页面，不下载不安装。
       // 启动时自动检查只对同一个新版本提示一次，手动检查每次都提示。
       if (info.has_update && info.source === "notify_only") {
         setPhase("idle");
-        setIsBootCheckComplete(true);
-        if (manual) setIsManualChecking(false);
         const seenKey = "ai_helper_notified_version";
         let seen: string | null = null;
         try {
@@ -163,22 +172,16 @@ export function useAppUpdater() {
             duration: manual ? 10000 : 15000,
             action: {
               label: "去下载",
-              onClick: () => void openUrl(info.download_url),
+              onClick: () => void openUrl(releasePage(info)),
             },
           });
         }
         return;
       }
 
-      if (info.has_update && info.manifest_verified === false) {
-        throw new Error("更新清单未通过签名校验，已拒绝自动安装");
-      }
-
       if (!info.has_update) {
         setPhase("idle");
-        setIsBootCheckComplete(true);
         if (manual) {
-          setIsManualChecking(false);
           if (info.source === "self_update_disabled") {
             // 这个版本不在应用内更新：不能说「已是最新」，要告诉用户怎么升级
             toast.info(`当前版本 v${info.current_version}`, {
@@ -194,12 +197,12 @@ export function useAppUpdater() {
       }
 
       // 发现新版本！
+      foundUpdate = true;
       setBackendInfo(info);
-      if (manual) {
-        setIsManualChecking(false);
+      if (isMac() ? info.manifest_verified !== true : info.manifest_verified === false) {
+        throw new Error("更新清单未通过签名校验，已拒绝自动安装");
       }
 
-      if (downloadStarted.current) return;
       downloadStarted.current = true;
 
       setPhase("downloading");
@@ -250,13 +253,10 @@ export function useAppUpdater() {
       setPhase("ready");
     } catch (err: unknown) {
       downloadStarted.current = false;
-      if (manual) {
-        setIsManualChecking(false);
-      }
       const msg = err instanceof Error ? err.message : String(err);
 
       // 启动时的静默检查如果只是网络不通且无更新，不打扰用户并放行后续初始化
-      if (!downloadStarted.current && !manual) {
+      if (!foundUpdate && !manualRequested.current) {
         console.warn("Silent update check skipped:", msg);
         setPhase("idle");
         setIsBootCheckComplete(true);
@@ -267,6 +267,30 @@ export function useAppUpdater() {
       setPhase("error");
     }
   }, []);
+
+  const checkForUpdates = useCallback((manual = false): Promise<void> => {
+    if (!isTauri) {
+      if (manual) toast.info("当前运行于 Web 浏览器预览环境");
+      return Promise.resolve();
+    }
+    if (downloadStarted.current) {
+      if (manual && !activeCheck.current) setPhase("ready");
+      return activeCheck.current ?? Promise.resolve();
+    }
+    if (manual) {
+      manualRequested.current = true;
+      setIsManualChecking(true);
+    }
+    if (!activeCheck.current) {
+      activeCheck.current = runCheck().finally(() => {
+        activeCheck.current = null;
+        manualRequested.current = false;
+        setIsManualChecking(false);
+        setIsBootCheckComplete(true);
+      });
+    }
+    return activeCheck.current;
+  }, [runCheck]);
 
   // 应用启动时快速执行静默检测，确保先检查更新，再决定是否进入初始化
   useEffect(() => {
@@ -282,6 +306,9 @@ export function useAppUpdater() {
     const timer = setTimeout(() => {
       void checkForUpdates(false);
     }, 100);
+    const interval = isMac()
+      ? setInterval(() => void checkForUpdates(false), MACOS_CHECK_INTERVAL)
+      : undefined;
 
     // 2.5秒超时兜底：即使极端网络环境卡住检测请求，也确保超时后放行进入主界面/初始化
     const safetyTimer = setTimeout(() => {
@@ -301,11 +328,11 @@ export function useAppUpdater() {
       hasBootChecked.current = false;
       clearTimeout(timer);
       clearTimeout(safetyTimer);
+      clearInterval(interval);
     };
   }, [checkForUpdates]);
 
   const handleRetry = useCallback(() => {
-    downloadStarted.current = false;
     void checkForUpdates(true);
   }, [checkForUpdates]);
 
@@ -379,9 +406,9 @@ export function ForceUpdateModal({
 }: ForceUpdateModalProps) {
   const [restartCountdown, setRestartCountdown] = useState<number | null>(null);
 
-  // 当更新安装完毕就绪时，启动 2 秒倒计时自动重启应用生效（亦可点击立即重启或选择稍后）
+  // macOS 的定时更新在下次启动时生效，用户也可立即重启。
   useEffect(() => {
-    if (phase === "ready") {
+    if (phase === "ready" && !isMac()) {
       setRestartCountdown(2);
       const interval = setInterval(() => {
         setRestartCountdown((prev) => {
@@ -409,10 +436,26 @@ export function ForceUpdateModal({
   if (!visible) return null;
 
   const pct = totalBytes > 0 ? Math.min(100, downloadProgress) : 0;
-  const downloadMirrors =
-    backendInfo?.candidate_mirrors && backendInfo.candidate_mirrors.length > 0
-      ? backendInfo.candidate_mirrors
-      : getAcceleratedDownloadUrls(backendInfo?.latest_version);
+  const mac = isMac();
+  const releaseUrl = releasePage(backendInfo);
+  const downloadMirrors = getDownloadMirrors(backendInfo);
+  const heading = {
+    ready: "新版本已安装完成",
+    manual: "发现新版本（需手动下载）",
+    downloading: "正在自动下载新版本",
+    installing: "正在安装新版本",
+    error: backendInfo ? "更新未能完成" : "无法检查更新",
+  }[phase];
+  let description = mac
+    ? "更新来自 GitHub 上的 d100000/AI-Helper。"
+    : "系统已开启多源竞速与死代理自愈模式，正在自动获取更新资源。";
+  if (phase === "ready") {
+    description = mac
+      ? "重启 AI Helper 即可使用新版本，也可以在下次启动时生效。"
+      : restartCountdown
+        ? `客户端将在 ${restartCountdown} 秒后自动重启生效...`
+        : "正在重启客户端生效...";
+  }
 
   return (
     <AnimatePresence>
@@ -455,22 +498,14 @@ export function ForceUpdateModal({
 
             <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold tracking-wide bg-blue-500/10 border border-blue-500/30 text-blue-400 mb-2">
               <Sparkles size={12} />
-              {phase === "ready" ? "更新已就绪" : "发现新版本"}
+              {phase === "error" ? "更新失败" : phase === "ready" ? "更新已就绪" : "发现新版本"}
             </div>
 
             <h2 className="text-lg font-bold text-white tracking-tight">
-              {phase === "ready"
-                ? "新版本已安装完成"
-                : phase === "manual"
-                  ? "发现新版本（需手动下载）"
-                  : "正在自动下载新版本"}
+              {heading}
             </h2>
             <p className="text-xs text-slate-400 mt-1 max-w-sm">
-              {phase === "ready"
-                ? restartCountdown !== null && restartCountdown > 0
-                  ? `客户端将在 ${restartCountdown} 秒后自动重启生效...`
-                  : "正在重启客户端生效..."
-                : "系统已开启多源竞速与死代理自愈模式，正在自动获取更新资源。"}
+              {description}
             </p>
 
             {/* 版本号对比 */}
@@ -513,7 +548,7 @@ export function ForceUpdateModal({
                     <span className="truncate">
                       {currentSource
                         ? `通道: ${currentSource}`
-                        : "正在连接最优高速通道..."}
+                        : mac ? "正在连接 GitHub..." : "正在连接最优高速通道..."}
                     </span>
                   </span>
                   <span className="font-mono text-blue-400 font-semibold flex-shrink-0">
@@ -591,7 +626,7 @@ export function ForceUpdateModal({
                   >
                     <AlertTriangle size={14} />
                     {phase === "error"
-                      ? "更新下载遇到障碍"
+                      ? "错误详情"
                       : "自动安装包暂未就绪"}
                   </div>
                   <p
@@ -607,7 +642,7 @@ export function ForceUpdateModal({
                 </div>
 
                 {/* 候选多通道高速下载入口 */}
-                <div className="space-y-1.5">
+                {downloadMirrors.length > 0 && <div className="space-y-1.5">
                   <div className="text-[11px] font-medium text-slate-400 text-left">
                     备选下载通道（点击在浏览器中打开）：
                   </div>
@@ -635,7 +670,7 @@ export function ForceUpdateModal({
                       </a>
                     ))}
                   </div>
-                </div>
+                </div>}
 
                 <div className="flex items-center gap-2 pt-1">
                   <button
@@ -646,12 +681,10 @@ export function ForceUpdateModal({
                     智能重新探测
                   </button>
                   <a
-                    href={backendInfo?.download_url ?? GITHUB_RELEASES_URL}
+                    href={releaseUrl}
                     onClick={(e) => {
                       e.preventDefault();
-                      void openUrl(
-                        backendInfo?.download_url ?? GITHUB_RELEASES_URL,
-                      );
+                      void openUrl(releaseUrl);
                     }}
                     target="_blank"
                     rel="noreferrer"
