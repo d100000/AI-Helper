@@ -25,6 +25,7 @@ mod process_manager;
 mod reset;
 mod safe_fs;
 mod secret_storage;
+mod skills;
 mod tray;
 mod update_trust;
 mod updater;
@@ -374,6 +375,33 @@ async fn sync_workbuddy_models(
     extra_models: Vec<String>,
 ) -> Result<workbuddy::WorkbuddySyncResult, error::AppError> {
     run_blocking(move || workbuddy::sync_workbuddy_models(payload, extra_models))
+        .await
+        .map_err(error::AppError::Other)?
+}
+
+#[tauri::command]
+async fn list_skill_catalog() -> Result<skills::SkillCatalog, error::AppError> {
+    run_blocking(skills::list_skill_catalog)
+        .await
+        .map_err(error::AppError::Other)?
+}
+
+#[tauri::command]
+async fn install_skill(
+    id: String,
+    clients: Vec<String>,
+) -> Result<Vec<skills::SkillActionResult>, error::AppError> {
+    run_blocking(move || skills::install_skill(&id, &clients))
+        .await
+        .map_err(error::AppError::Other)?
+}
+
+#[tauri::command]
+async fn uninstall_skill(
+    id: String,
+    clients: Vec<String>,
+) -> Result<Vec<skills::SkillActionResult>, error::AppError> {
+    run_blocking(move || skills::uninstall_skill(&id, &clients))
         .await
         .map_err(error::AppError::Other)?
 }
@@ -1005,6 +1033,9 @@ pub fn run() {
             sync_workbuddy_models,
             check_env_conflicts,
             disable_env_conflicts,
+            list_skill_catalog,
+            install_skill,
+            uninstall_skill,
             check_for_updates,
             download_and_install_update,
             check_bob_api_network,
