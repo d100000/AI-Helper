@@ -9,6 +9,10 @@ on:
         description: 'Version to build and verify (for example v1.0.88-macos.8). Manual runs do not publish.'
         required: true
         type: string
+      save_artifact:
+        description: 'Allow readers of this public repository to download this manual build from Actions'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -125,7 +129,14 @@ jobs:
           shasum -a 256 "AI-Helper-$RELEASE_TAG-macOS-aarch64.dmg" "AI-Helper-$RELEASE_TAG-macOS-aarch64.app.tar.gz" latest.json latest.json.sig | sort > "$RUNNER_TEMP/expected-sums"
           sort SHA256SUMS.txt | diff - "$RUNNER_TEMP/expected-sums"
           test "$(find . -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')" = 5
+          {
+            echo "Verified Developer ID signatures, Apple notarization tickets and updater signatures for $RELEASE_TAG."
+            echo '~~~'
+            cat SHA256SUMS.txt
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Save verified release files
+        if: github.event_name == 'push' || inputs.save_artifact
         id: assets
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:

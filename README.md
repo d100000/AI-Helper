@@ -194,7 +194,7 @@ Issues and pull requests are welcome.
 
 ### Publishing this repository's Apple Silicon build
 
-This repository's Apple Silicon releases use tags `vX.Y.Z-macos.N`, where `X.Y.Z` equals the version in `package.json` and `N` increases with each build. The macOS Cloud Release workflow signs and notarizes the app and DMG using secrets in the `macos-release` GitHub environment. Run it manually on `main` to verify a prospective tag and download the signed artifacts. Pushing a release tag publishes the verified files to GitHub Releases. [One-time credential setup](./README_ZH.md#发布本仓库的-apple-芯片版本).
+This repository's Apple Silicon releases use tags `vX.Y.Z-macos.N`, where `X.Y.Z` equals the version in `package.json` and `N` increases with each build. The macOS Cloud Release workflow signs and notarizes the app and DMG using secrets in the `macos-release` GitHub environment. Run it manually on `main` to verify a prospective tag. By default the run records a verification summary. Select `save_artifact` to let repository readers download the signed files. Pushing a release tag publishes the verified files to GitHub Releases. [One-time credential setup](./README_ZH.md#发布本仓库的-apple-芯片版本).
 
 To test packaging locally on an Apple Silicon Mac:
 

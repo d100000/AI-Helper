@@ -373,7 +373,7 @@ pnpm build
 | `MACOS_UPDATER_PRIVATE_KEY` | 与 `src-tauri/macos-updater.pub` 匹配的现有更新私钥文件全文 |
 | `MACOS_UPDATER_KEY_PASSWORD` | 更新私钥有密码时填写 |
 
-在 **Actions → macOS Cloud Release → Run workflow** 选择 `main` 并输入下一个版本标签，即可验证云端构建。手动验证的安装包可以在运行页面下载。正式发布时，推送相应的 Git 标签。工作流会签名、提交 Apple 公证、附上公证票据，再将安装包和更新文件发布到 GitHub Releases。后续构建会复用上述凭据。
+在 **Actions → macOS Cloud Release → Run workflow** 选择 `main` 并输入下一个版本标签，即可验证云端构建。默认仅保留验证摘要。若勾选 `save_artifact`，此公开仓库的读者也能从 Actions 下载试包。正式发布时，推送相应的 Git 标签。工作流会签名、提交 Apple 公证、附上公证票据，再将安装包和更新文件发布到 GitHub Releases。后续构建会复用上述凭据。
 
 在 Apple 芯片 Mac 上测试本地打包可以运行以下命令。
 
