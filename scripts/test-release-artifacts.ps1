@@ -80,7 +80,7 @@ try {
     }
     Write-Fixture (Join-Path $fixtureRoot 'package.json') '{"version":"1.0.70"}'
     Write-Fixture (Join-Path $fixtureRoot 'src-tauri/tauri.conf.json') '{"productName":"AI Helper","identifier":"com.aihelper.app","version":"1.0.70"}'
-    # Mock node avoids native Windows node interpreting Git Bash's /tmp path.
+    # Use the runner's Node to read real metadata from the fixture.
     Write-Fixture (Join-Path $fixtureRoot 'scripts/mock-package-driver.sh') @'
 #!/usr/bin/env bash
 export TAURI_SIGNING_PRIVATE_KEY=fixture-private-key
@@ -88,16 +88,6 @@ export TAURI_SIGNING_PRIVATE_KEY_PASSWORD=fixture-password
 export MOCK_TOOL_TRACE="$PWD/scripts/mock-tools.log"
 export TMPDIR="$PWD/tmp"
 mkdir -p "$TMPDIR"
-node() {
-  local property
-  case "$2" in
-    *.productName) property=productName ;;
-    *.identifier) property=identifier ;;
-    *.version) property=version ;;
-    *) return 95 ;;
-  esac
-  sed -nE 's/.*"'"$property"'"[[:space:]]*:[[:space:]]*"([^"]*)".*/\1/p' "$3"
-}
 hdiutil() {
   if [[ "$1" == attach ]]; then
     [[ "$3 $4 $5" == '-readonly -nobrowse -mountpoint' ]] || return 94
@@ -128,7 +118,7 @@ pnpm() {
   [[ "${MOCK_SIGNER_FAIL:-0}" == 0 ]] || return 23
   printf 'mock-dmg-signature:%s' "$(cat "$5")" > "$5.sig"
 }
-export -f node hdiutil plutil lipo pnpm
+export -f hdiutil plutil lipo pnpm
 bash ./scripts/package-macos.sh "$@"
 exit $?
 '@
