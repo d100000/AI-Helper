@@ -194,7 +194,9 @@ Issues and pull requests are welcome.
 
 ### Publishing this repository's Apple Silicon build
 
-This repository's own macOS releases are Apple Silicon only and use tags `vX.Y.Z-macos.N`, where `X.Y.Z` equals the version in `package.json` and `N` increases with each build. Package one locally on an Apple Silicon Mac:
+This repository's Apple Silicon releases use tags `vX.Y.Z-macos.N`, where `X.Y.Z` equals the version in `package.json` and `N` increases with each build. The macOS Cloud Release workflow signs and notarizes the app and DMG using secrets in the `macos-release` GitHub environment. Run it manually on `main` to verify a prospective tag and download the signed artifacts. Pushing a release tag publishes the verified files to GitHub Releases. [One-time credential setup](./README_ZH.md#发布本仓库的-apple-芯片版本).
+
+To test packaging locally on an Apple Silicon Mac:
 
 ```bash
 pnpm install
@@ -203,7 +205,7 @@ RELEASE_TAG=v1.0.88-macos.7 bash scripts/package-macos.sh
 
 The packaging script embeds the full release tag in the app. For example, `v1.0.88-macos.7` sorts after `v1.0.88-macos.6`. It signs the app archive and update manifest using the private key matching `src-tauri/macos-updater.pub`. Keep that key backed up outside the checkout. Its default location is `~/.config/ai-helper/macos-updater.key`. To use a different path or a password, set `AI_HELPER_MACOS_SIGNING_KEY_PATH` and `AI_HELPER_MACOS_SIGNING_KEY_PASSWORD`.
 
-Upload the complete contents of `release/<tag>/` to a published GitHub release with the same tag. The updater needs the architecture-specific `.app.tar.gz`, `latest.json` and `latest.json.sig`. Keep the DMG, PKG and checksums available for first-time installs and manual upgrades. Clients compare release tags numerically and skip drafts and prereleases. Apple notarization uses separate credentials.
+The cloud release contains a DMG for manual installation, the signed app archive and manifest for automatic updates, and SHA-256 checksums. Clients compare release tags numerically and skip drafts and prereleases.
 
 Released under the [MIT License](./LICENSE). Third-party licenses: [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md).
 

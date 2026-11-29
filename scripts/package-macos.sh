@@ -13,6 +13,8 @@ set -euo pipefail
 #     latest.json, latest.json.sig and SHA256SUMS.txt in release/<tag>.
 #     AI_HELPER_MACOS_SIGNING_KEY_PATH selects the fork's updater signing key;
 #     AI_HELPER_MACOS_SIGNING_KEY_PASSWORD supplies its optional passphrase.
+#     AI_HELPER_MACOS_DISTRIBUTION=developer-id signs and notarizes the app
+#     and DMG; this mode omits the unsigned local-use PKG.
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PACKAGE_JSON="$REPO_ROOT/package.json"
@@ -36,6 +38,10 @@ TARGET="${2:-aarch64-apple-darwin}"
 FORK_BUILD=false
 if [[ "$TAG" == "v$VERSION-macos."* && "${TAG#"v$VERSION-macos."}" =~ ^(0|[1-9][0-9]*)$ ]]; then
   FORK_BUILD=true
+fi
+if [[ "${AI_HELPER_MACOS_DISTRIBUTION:-local}" != local && "$FORK_BUILD" != true ]]; then
+  echo "The Developer ID release path requires a v<version>-macos.N tag." >&2
+  exit 1
 fi
 
 if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ || ( "$TAG" != "v$VERSION" && "$FORK_BUILD" != true ) || "$CONFIG_VERSION" != "$VERSION" ]]; then
@@ -61,6 +67,25 @@ if [[ "$FORK_BUILD" == true ]]; then
     echo "vX.Y.Z-macos.N releases are Apple Silicon only (target aarch64-apple-darwin)." >&2
     exit 1
   fi
+  DISTRIBUTION="${AI_HELPER_MACOS_DISTRIBUTION:-local}"
+  case "$DISTRIBUTION" in
+    developer-id)
+      : "${AI_HELPER_MACOS_SIGNING_IDENTITY:?Developer ID Application signing identity required}"
+      : "${AI_HELPER_MACOS_NOTARY_PROFILE:?notarytool keychain profile required}"
+      if [[ ! "${AI_HELPER_MACOS_TEAM_ID:-}" =~ ^[A-Z0-9]{10}$ ]]; then
+        echo "A 10-character Apple Developer Team ID is required." >&2
+        exit 1
+      fi
+      # Verify Apple's Developer ID Application leaf OID and the expected team.
+      DEVELOPER_REQUIREMENT="=anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"$AI_HELPER_MACOS_TEAM_ID\""
+      NOTARY_ARGS=(--keychain-profile "$AI_HELPER_MACOS_NOTARY_PROFILE" --output-format json)
+      if [[ -n "${AI_HELPER_MACOS_NOTARY_KEYCHAIN:-}" ]]; then
+        NOTARY_ARGS+=(--keychain "$AI_HELPER_MACOS_NOTARY_KEYCHAIN")
+      fi
+      ;;
+    local) ;;
+    *) echo "Unknown macOS distribution mode: $DISTRIBUTION" >&2; exit 1 ;;
+  esac
   ASSET_ROOT="$REPO_ROOT/release/$TAG"
   DMG_NAME="AI-Helper-$TAG-macOS-aarch64.dmg"
   PKG_NAME="AI-Helper-$TAG-macOS-arm64.pkg"
@@ -110,6 +135,21 @@ if [[ "$FORK_BUILD" == true ]]; then
   }
   trap cleanup_fork_package EXIT
 
+  notarize_and_staple() {
+    local upload="$1" target="$2" receipt="$WORK_ROOT/notarization.json" submission
+    xcrun notarytool submit "$upload" "${NOTARY_ARGS[@]}" >"$receipt"
+    submission="$(plutil -extract id raw -o - "$receipt")"
+    echo "Awaiting Apple notarization for ${target##*/} (submission $submission)."
+    if ! xcrun notarytool wait "$submission" "${NOTARY_ARGS[@]}" >"$receipt" ||
+      [[ "$(plutil -extract status raw -o - "$receipt")" != Accepted ]]; then
+      echo "Apple did not accept submission $submission." >&2
+      xcrun notarytool log "$submission" "${NOTARY_ARGS[@]}" >&2 || true
+      return 1
+    fi
+    xcrun stapler staple "$target"
+    xcrun stapler validate "$target"
+  }
+
   check_app_bundle() {
     local app="$1" plist="$1/Contents/Info.plist" executable binary
     if [[ ! -d "$app" || -L "$app" || -L "$app/Contents" || ! -f "$plist" || -L "$plist" ]]; then
@@ -147,8 +187,13 @@ if [[ "$FORK_BUILD" == true ]]; then
     echo "The app does not contain the fork's updater public key. Rebuild it before packaging." >&2
     exit 1
   fi
-  # Preserve an existing distribution identity and its notarization ticket.
-  if ! codesign -dv --verbose=2 "$STAGED_APP" 2>&1 | grep '^Authority=' >/dev/null; then
+  if [[ "$DISTRIBUTION" == developer-id ]]; then
+    codesign --force --options runtime --timestamp --sign "$AI_HELPER_MACOS_SIGNING_IDENTITY" "$STAGED_APP"
+    codesign --verify --deep --strict --test-requirement "$DEVELOPER_REQUIREMENT" "$STAGED_APP"
+    ditto -c -k --keepParent "$STAGED_APP" "$WORK_ROOT/app.zip"
+    notarize_and_staple "$WORK_ROOT/app.zip" "$STAGED_APP"
+  elif ! codesign -dv --verbose=2 "$STAGED_APP" 2>&1 | grep '^Authority=' >/dev/null; then
+    # Preserve an existing distribution identity for local packaging.
     codesign --force --deep --sign - "$STAGED_APP"
   fi
   codesign --verify --deep --strict "$STAGED_APP"
@@ -157,25 +202,34 @@ if [[ "$FORK_BUILD" == true ]]; then
   ln -s /Applications "$WORK_ROOT/dmg-root/Applications"
   hdiutil create -quiet -fs HFS+ -format UDZO -volname "$PRODUCT_NAME" \
     -srcfolder "$WORK_ROOT/dmg-root" "$WORK_ROOT/$DMG_NAME"
+  if [[ "$DISTRIBUTION" == developer-id ]]; then
+    codesign --force --timestamp --sign "$AI_HELPER_MACOS_SIGNING_IDENTITY" "$WORK_ROOT/$DMG_NAME"
+    notarize_and_staple "$WORK_ROOT/$DMG_NAME" "$WORK_ROOT/$DMG_NAME"
+    codesign --verify --strict --test-requirement "$DEVELOPER_REQUIREMENT" "$WORK_ROOT/$DMG_NAME"
+  fi
   # Inspect the bytes we will distribute, as install-macos.sh will.
   hdiutil attach "$WORK_ROOT/$DMG_NAME" -readonly -nobrowse -mountpoint "$MOUNT_POINT" >/dev/null
   DMG_MOUNTED=true
   check_app_bundle "$MOUNT_POINT/$PRODUCT_NAME.app"
   codesign --verify --deep --strict "$MOUNT_POINT/$PRODUCT_NAME.app"
+  if [[ "$DISTRIBUTION" == developer-id ]]; then
+    xcrun stapler validate "$MOUNT_POINT/$PRODUCT_NAME.app"
+  fi
   hdiutil detach "$MOUNT_POINT" >/dev/null
   DMG_MOUNTED=false
 
   # PKG: installs Applications/<product>.app into the current user's home only
   # (`installer -target CurrentUserHomeDirectory`, i.e. ~/Applications), no sudo.
-  ditto "$STAGED_APP" "$WORK_ROOT/pkg-root/Applications/$PRODUCT_NAME.app"
-  pkgbuild --quiet --analyze --root "$WORK_ROOT/pkg-root" "$WORK_ROOT/component.plist"
-  plutil -replace 0.BundleIsRelocatable -bool false "$WORK_ROOT/component.plist"
-  pkgbuild --quiet --root "$WORK_ROOT/pkg-root" --component-plist "$WORK_ROOT/component.plist" \
-    --identifier "$PRODUCT_ID.pkg" --version "$VERSION" --install-location / \
-    "$WORK_ROOT/packages/component.pkg"
-  xml_escape() { sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' -e 's/"/\&quot;/g' <<<"$1"; }
-  TITLE_XML="$(xml_escape "$PRODUCT_NAME")"
-  cat >"$WORK_ROOT/Distribution" <<DISTRIBUTION
+  if [[ "$DISTRIBUTION" == local ]]; then
+    ditto "$STAGED_APP" "$WORK_ROOT/pkg-root/Applications/$PRODUCT_NAME.app"
+    pkgbuild --quiet --analyze --root "$WORK_ROOT/pkg-root" "$WORK_ROOT/component.plist"
+    plutil -replace 0.BundleIsRelocatable -bool false "$WORK_ROOT/component.plist"
+    pkgbuild --quiet --root "$WORK_ROOT/pkg-root" --component-plist "$WORK_ROOT/component.plist" \
+      --identifier "$PRODUCT_ID.pkg" --version "$VERSION" --install-location / \
+      "$WORK_ROOT/packages/component.pkg"
+    xml_escape() { sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' -e 's/"/\&quot;/g' <<<"$1"; }
+    TITLE_XML="$(xml_escape "$PRODUCT_NAME")"
+    cat >"$WORK_ROOT/Distribution" <<DISTRIBUTION
 <?xml version="1.0" encoding="utf-8"?>
 <installer-gui-script minSpecVersion="2">
     <title>$TITLE_XML</title>
@@ -191,17 +245,24 @@ if [[ "$FORK_BUILD" == true ]]; then
     <pkg-ref id="$PRODUCT_ID.pkg" version="$VERSION">#component.pkg</pkg-ref>
 </installer-gui-script>
 DISTRIBUTION
-  productbuild --quiet --distribution "$WORK_ROOT/Distribution" --package-path "$WORK_ROOT/packages" \
-    "$WORK_ROOT/$PKG_NAME"
-  if ! pkgutil --payload-files "$WORK_ROOT/$PKG_NAME" | grep -qxF "./Applications/$PRODUCT_NAME.app/Contents/Info.plist"; then
-    echo "PKG payload does not contain Applications/$PRODUCT_NAME.app" >&2
-    exit 1
+    productbuild --quiet --distribution "$WORK_ROOT/Distribution" --package-path "$WORK_ROOT/packages" \
+      "$WORK_ROOT/$PKG_NAME"
+    if ! pkgutil --payload-files "$WORK_ROOT/$PKG_NAME" | grep -qxF "./Applications/$PRODUCT_NAME.app/Contents/Info.plist"; then
+      echo "PKG payload does not contain Applications/$PRODUCT_NAME.app" >&2
+      exit 1
+    fi
   fi
 
   # Tauri's macOS updater strips the single top-level .app directory when
   # extracting. AppleDouble files outside the bundle would corrupt that layout.
   COPYFILE_DISABLE=1 /usr/bin/tar --no-mac-metadata --no-xattrs --no-acls --no-fflags \
     -czf "$WORK_ROOT/$ARCHIVE_NAME" -C "$WORK_ROOT/dmg-root" "$PRODUCT_NAME.app"
+  if [[ "$DISTRIBUTION" == developer-id ]]; then
+    mkdir "$WORK_ROOT/extracted"
+    /usr/bin/tar -xzf "$WORK_ROOT/$ARCHIVE_NAME" -C "$WORK_ROOT/extracted"
+    codesign --verify --deep --strict --test-requirement "$DEVELOPER_REQUIREMENT" "$WORK_ROOT/extracted/$PRODUCT_NAME.app"
+    xcrun stapler validate "$WORK_ROOT/extracted/$PRODUCT_NAME.app"
+  fi
 
   sign_and_verify() {
     local payload="$1"
@@ -210,8 +271,9 @@ DISTRIBUTION
       unset TAURI_PRIVATE_KEY TAURI_PRIVATE_KEY_PATH
       TAURI_PRIVATE_KEY_PASSWORD="${AI_HELPER_MACOS_SIGNING_KEY_PASSWORD:-}" \
         pnpm exec tauri signer sign --private-key-path "$SIGNING_KEY_PATH" "$payload" >/dev/null
-      cargo run --quiet --locked --manifest-path "$REPO_ROOT/src-tauri/Cargo.toml" \
-        --example verify-update-artifact -- "$payload" "$payload.sig" "$PUBLIC_KEY"
+      verifier_args=(run --quiet --locked --manifest-path "$REPO_ROOT/src-tauri/Cargo.toml")
+      if [[ "$DISTRIBUTION" == developer-id ]]; then verifier_args+=(--release --target "$TARGET"); fi
+      cargo "${verifier_args[@]}" --example verify-update-artifact -- "$payload" "$payload.sig" "$PUBLIC_KEY"
     )
   }
   sign_and_verify "$WORK_ROOT/$ARCHIVE_NAME"
@@ -230,7 +292,8 @@ const manifest = {
 fs.writeFileSync(path.join(directory, 'latest.json'), JSON.stringify(manifest, null, 2) + '\n');
 MANIFEST
   sign_and_verify "$WORK_ROOT/latest.json"
-  PAYLOADS=("$DMG_NAME" "$PKG_NAME" "$ARCHIVE_NAME" latest.json latest.json.sig)
+  PAYLOADS=("$DMG_NAME" "$ARCHIVE_NAME" latest.json latest.json.sig)
+  if [[ "$DISTRIBUTION" == local ]]; then PAYLOADS+=("$PKG_NAME"); fi
   (cd "$WORK_ROOT" && shasum -a 256 "${PAYLOADS[@]}" >SHA256SUMS.txt)
 
   # Publish one complete set on the release volume. Preserve any additional
@@ -242,6 +305,7 @@ MANIFEST
     exit 1
   fi
   if [[ -d "$ASSET_ROOT" ]]; then ditto "$ASSET_ROOT" "$NEXT_RELEASE"; fi
+  if [[ "$DISTRIBUTION" == developer-id ]]; then rm -f -- "$NEXT_RELEASE/$PKG_NAME"; fi
   rm -f -- "$NEXT_RELEASE/$DMG_NAME.sig" "$NEXT_RELEASE/$ARCHIVE_NAME.sig"
   for name in "${PAYLOADS[@]}" SHA256SUMS.txt; do
     rm -f -- "$NEXT_RELEASE/$name"

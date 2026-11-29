@@ -360,7 +360,22 @@ pnpm build
 
 ### 发布本仓库的 Apple 芯片版本
 
-本仓库自己的 macOS 版本只有 Apple 芯片包，标签为 `vX.Y.Z-macos.N`（`X.Y.Z` 必须等于 `package.json` 中的版本，`N` 每次递增），在 Apple 芯片 Mac 上本地打包：
+本仓库的 Apple 芯片正式版使用 `vX.Y.Z-macos.N` 标签。`X.Y.Z` 等于 `package.json` 中的版本，`N` 每次递增。
+
+首次配置云端发布时，在仓库的 **Settings → Environments** 创建 `macos-release` 环境，将部署来源设为 `main` 分支和 `v*-macos.*` 标签，并在该环境添加以下 Secrets。
+
+| Secret 名称 | 填写内容 |
+| --- | --- |
+| `MACOS_CERTIFICATE_P12_BASE64` | 在「钥匙串访问 → 登录 → 我的证书」选中 Developer ID Application 身份，导出包含私钥的加密 `.p12`，填入文件的 Base64 编码 |
+| `MACOS_CERTIFICATE_PASSWORD` | 导出 `.p12` 时设置的密码 |
+| `APPLE_API_KEY_P8_BASE64` | App Store Connect 团队 API 私钥 `.p8` 文件的 Base64 编码 |
+| `APPLE_API_KEY_ID`、`APPLE_API_ISSUER` | 团队 API 密钥的 Key ID 和 Issuer ID，分别保存 |
+| `MACOS_UPDATER_PRIVATE_KEY` | 与 `src-tauri/macos-updater.pub` 匹配的现有更新私钥文件全文 |
+| `MACOS_UPDATER_KEY_PASSWORD` | 更新私钥有密码时填写 |
+
+在 **Actions → macOS Cloud Release → Run workflow** 选择 `main` 并输入下一个版本标签，即可验证云端构建。手动验证的安装包可以在运行页面下载。正式发布时，推送相应的 Git 标签。工作流会签名、提交 Apple 公证、附上公证票据，再将安装包和更新文件发布到 GitHub Releases。后续构建会复用上述凭据。
+
+在 Apple 芯片 Mac 上测试本地打包可以运行以下命令。
 
 ```bash
 pnpm install
@@ -369,7 +384,7 @@ RELEASE_TAG=v1.0.88-macos.7 bash scripts/package-macos.sh
 
 打包脚本将完整标签写入应用。例如，`v1.0.88-macos.7` 高于 `v1.0.88-macos.6`。脚本使用与 `src-tauri/macos-updater.pub` 匹配的私钥签署更新包和清单。请在仓库外备份私钥。默认位置为 `~/.config/ai-helper/macos-updater.key`，也可通过 `AI_HELPER_MACOS_SIGNING_KEY_PATH` 指定路径。加密私钥的密码用 `AI_HELPER_MACOS_SIGNING_KEY_PASSWORD` 提供。
 
-发布时，将 `release/<标签>/` 中的全部文件上传到同名的 GitHub 正式版本。自动更新读取对应架构的 `.app.tar.gz`、`latest.json` 和 `latest.json.sig`。DMG、PKG 和 SHA-256 校验文件供首次安装或手动升级使用。客户端按标签中的数字选择版本，并跳过草稿和预发布版本。Apple 公证使用独立的凭据。
+云端正式发布包括 DMG、`.app.tar.gz`、`latest.json`、`latest.json.sig` 和 `SHA256SUMS.txt`。用户手动安装时下载 DMG。客户端自动更新时按标签中的数字选择版本，并跳过草稿和预发布版本。
 
 ### 技术架构
 

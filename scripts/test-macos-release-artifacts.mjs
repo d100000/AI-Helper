@@ -43,6 +43,11 @@ for (const name of [
   "TAURI_PRIVATE_KEY",
   "TAURI_PRIVATE_KEY_PATH",
   "TAURI_PRIVATE_KEY_PASSWORD",
+  "AI_HELPER_MACOS_DISTRIBUTION",
+  "AI_HELPER_MACOS_SIGNING_IDENTITY",
+  "AI_HELPER_MACOS_TEAM_ID",
+  "AI_HELPER_MACOS_NOTARY_PROFILE",
+  "AI_HELPER_MACOS_NOTARY_KEYCHAIN",
 ]) {
   delete baseEnv[name];
 }
@@ -268,6 +273,17 @@ process.exit(result.status ?? 1);
   const badKey = path.join(fixture, "wrong.key");
   run(process.execPath, [cli, "signer", "generate", "--write-keys", badKey, "--password", password, "--ci"], { quietError: true });
   const previousManifest = readFileSync(manifestPath);
+  const missingCredential = forkPackage({ ...forkEnv, AI_HELPER_MACOS_DISTRIBUTION: "developer-id" }, true);
+  assert.ok(missingCredential.stderr.includes("Developer ID Application signing identity required"));
+  const unavailableIdentity = forkPackage({
+    ...forkEnv,
+    AI_HELPER_MACOS_DISTRIBUTION: "developer-id",
+    AI_HELPER_MACOS_SIGNING_IDENTITY: "fixture-only nonexistent signing identity",
+    AI_HELPER_MACOS_TEAM_ID: "1234567890",
+    AI_HELPER_MACOS_NOTARY_PROFILE: "fixture-only",
+  }, true);
+  assert.ok(unavailableIdentity.stderr.includes("identity"), "missing Developer ID must fail before notarization");
+  assert.deepEqual(readFileSync(manifestPath), previousManifest, "missing Developer ID damaged existing release");
   const rejected = forkPackage({ ...forkEnv, AI_HELPER_MACOS_SIGNING_KEY_PATH: badKey }, true);
   assert.ok(rejected.stderr.includes("更新签名验证失败"), "wrong signing identity must fail in the production verifier");
   assert.deepEqual(readFileSync(manifestPath), previousManifest, "failed rebuild damaged existing release");
