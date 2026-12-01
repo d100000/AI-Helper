@@ -402,11 +402,16 @@ test("macOS refuses unverified updates, keeps legacy releases manual and disting
 test("offline macOS checks stay silent at startup and offer the fork release page on manual retry", async () => {
   const env = environment();
   env.mac = env.api.isTauri = true;
-  env.invoke = async () => { throw new Error("GitHub 无法连接"); };
+  let queries = 0;
+  env.invoke = async () => { queries++; throw new Error("GitHub 无法连接"); };
   const h = await ready("useAppUpdater", env);
   env.advance(100); await settle(h);
   assert.equal(h.tree.phase, "idle");
   assert.equal(h.tree.isBootCheckComplete, true);
+  assert.equal(queries, 1);
+  env.advance(15 * 60 * 1000); await settle(h);
+  assert.equal(queries, 2, "a failed silent check is retried after 15 minutes, not after six hours");
+  assert.equal(h.tree.phase, "idle");
   await h.tree.checkForUpdates(true); await settle(h);
   assert.equal(h.tree.phase, "error");
   const modal = await ready("ForceUpdateModal", env, h.tree);

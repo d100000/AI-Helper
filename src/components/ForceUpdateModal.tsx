@@ -71,6 +71,8 @@ function formatBytes(bytes: number): string {
 
 const MACOS_RELEASES_URL = "https://github.com/d100000/AI-Helper/releases";
 const MACOS_CHECK_INTERVAL = 6 * 60 * 60 * 1000;
+// 自动检查没连上（刚开机还没联网等）时，不等 6 小时，过一会儿再试
+const MACOS_RETRY_DELAY = 15 * 60 * 1000;
 
 function releasePage(info: BackendUpdateInfo | null) {
   if (!isMac()) {
@@ -132,6 +134,8 @@ export function useAppUpdater() {
   const hasBootChecked = useRef(false);
   const activeCheck = useRef<Promise<void> | null>(null);
   const manualRequested = useRef(false);
+  const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const retryCheck = useRef<() => void>(() => {});
 
   const runCheck = useCallback(async () => {
     setErrorMessage("");
@@ -260,6 +264,12 @@ export function useAppUpdater() {
         console.warn("Silent update check skipped:", msg);
         setPhase("idle");
         setIsBootCheckComplete(true);
+        if (isMac() && !retryTimer.current) {
+          retryTimer.current = setTimeout(() => {
+            retryTimer.current = null;
+            retryCheck.current();
+          }, MACOS_RETRY_DELAY);
+        }
         return;
       }
 
@@ -291,6 +301,7 @@ export function useAppUpdater() {
     }
     return activeCheck.current;
   }, [runCheck]);
+  retryCheck.current = () => void checkForUpdates(false);
 
   // 应用启动时快速执行静默检测，确保先检查更新，再决定是否进入初始化
   useEffect(() => {
@@ -329,6 +340,8 @@ export function useAppUpdater() {
       clearTimeout(timer);
       clearTimeout(safetyTimer);
       clearInterval(interval);
+      if (retryTimer.current) clearTimeout(retryTimer.current);
+      retryTimer.current = null;
     };
   }, [checkForUpdates]);
 

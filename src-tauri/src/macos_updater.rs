@@ -228,6 +228,55 @@ fn verify_manifest(
     })
 }
 
+/// `api.github.com` 不可用时（匿名接口每个出口 IP 每小时 60 次，共用出口很容易用完，
+/// 部分网络也连不上它）的兜底：直接读本仓库「Latest」发行里的签名清单。
+/// 版本号取自清单本身，所以清单必须先通过本仓库公钥验签，下载地址也必须是
+/// 本仓库该版本标签下的更新包，否则一律不采信。
+async fn latest_signed(
+    client: &reqwest::Client,
+    platform: &str,
+) -> Result<(String, VerifiedArtifact), String> {
+    let manifest_url = format!("{RELEASES}/latest/download/latest.json");
+    let signature_url = format!("{manifest_url}.sig");
+    let (bytes, detached) = tokio::try_join!(
+        read_metadata(client, &manifest_url),
+        read_metadata(client, &signature_url)
+    )?;
+    signed_release(&bytes, &detached, PUBLIC_KEY, platform)
+}
+
+fn signed_release(
+    bytes: &[u8],
+    detached: &[u8],
+    public_key: &str,
+    platform: &str,
+) -> Result<(String, VerifiedArtifact), String> {
+    let signature = std::str::from_utf8(detached).map_err(|e| e.to_string())?;
+    update_trust::verify_minisign(bytes, signature, public_key.trim())
+        .map_err(|e| format!("macOS 更新清单签名验证失败：{e}"))?;
+    #[derive(Deserialize)]
+    struct Version {
+        version: String,
+    }
+    let Version { version } = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
+    let tag = format!("v{version}");
+    if parse_tag(&tag).is_none() {
+        return Err("macOS 更新清单的版本号不是本仓库的发行版本".into());
+    }
+    let archive = format!("AI-Helper-{tag}-macOS-{}.app.tar.gz", asset_arch(platform)?);
+    // 之后的下载固定到这个版本标签，不再跟随「Latest」。
+    let artifact = verify_manifest(
+        bytes,
+        detached,
+        public_key,
+        &version,
+        platform,
+        format!("{RELEASES}/download/{tag}/latest.json"),
+        format!("{RELEASES}/download/{tag}/{archive}"),
+    )?;
+    Ok((tag, artifact))
+}
+
 async fn resolve() -> Result<(UpdateInfo, Option<VerifiedArtifact>), String> {
     let platform = update_trust::current_platform_key();
     let arch = asset_arch(platform)?;
@@ -245,24 +294,49 @@ async fn resolve() -> Result<(UpdateInfo, Option<VerifiedArtifact>), String> {
         candidate_mirrors: Vec::new(),
         manifest_verified: false,
     };
-    let Some(release) = latest_release(&client, arch).await? else {
-        info.source = Some("macos_no_package".into());
-        return Ok((info, None));
-    };
-    if parse_tag(&release.tag_name) <= parse_tag(current) {
-        return Ok((info, None));
-    }
     let bundled = std::env::current_exe().is_ok_and(|exe| installed_bundle(&exe));
-    let artifact = if release.has_updater(arch) && bundled {
-        Some(verified_artifact(&client, &release, platform).await?)
-    } else {
-        None
+    let (tag, notes, published_at, artifact) = match latest_release(&client, arch).await {
+        Ok(None) => {
+            info.source = Some("macos_no_package".into());
+            return Ok((info, None));
+        }
+        Ok(Some(release)) => {
+            if parse_tag(&release.tag_name) <= parse_tag(current) {
+                return Ok((info, None));
+            }
+            let artifact = if release.has_updater(arch) && bundled {
+                Some(verified_artifact(&client, &release, platform).await?)
+            } else {
+                None
+            };
+            (
+                release.tag_name,
+                release.body.unwrap_or_default(),
+                release.published_at.unwrap_or_default(),
+                artifact,
+            )
+        }
+        Err(api_error) => {
+            let Ok((tag, artifact)) = latest_signed(&client, platform).await else {
+                return Err(api_error);
+            };
+            log::warn!("{api_error}；已改用签名清单检查更新");
+            if parse_tag(&tag) <= parse_tag(current) {
+                return Ok((info, None));
+            }
+            (
+                tag,
+                String::new(),
+                String::new(),
+                bundled.then_some(artifact),
+            )
+        }
     };
     info.has_update = true;
-    info.latest_version = release.tag_name[1..].into();
-    info.download_url = format!("{RELEASES}/tag/{}", release.tag_name);
-    info.release_notes = release.body.unwrap_or_default();
-    info.published_at = release.published_at.unwrap_or_default();
+    info.latest_version = tag[1..].into();
+    info.download_url = format!("{RELEASES}/tag/{tag}");
+    info.release_notes = notes;
+    info.published_at = published_at;
     info.manifest_verified = artifact.is_some();
     if artifact.is_none() {
         info.source = Some("notify_only".into());
@@ -292,6 +366,11 @@ pub async fn download_and_install(
         .updater_builder()
         .pubkey(PUBLIC_KEY.trim())
         .target(update_trust::current_platform_key());
+    // 下载和检查走同一条网络通道：检查时用了代理就继续用，直连就保持直连。
+    let builder = match crate::updater::get_upstream_proxy_url().and_then(|p| p.parse().ok()) {
+        Some(proxy) => builder.proxy(proxy),
+        None => builder.no_proxy(),
+    };
     install_verified(builder, artifact, &expected_version, |event| {
         let _ = on_event.send(event);
     })
@@ -537,6 +616,12 @@ mod tests {
             )
             .unwrap()
         };
+        // 兜底路径：版本号取自验签后的清单，地址必须是本仓库该标签下的更新包。
+        assert!(
+            signed_release(&bytes, &signature, &key, platform).is_err_and(|e| e.contains("不匹配"))
+        );
+        assert!(signed_release(b"{}", &signature, &key, platform)
+            .is_err_and(|e| e.contains("签名验证失败")));
         assert!(verify_manifest(
             b"{}",
             &signature,
