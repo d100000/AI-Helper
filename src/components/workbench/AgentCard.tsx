@@ -34,6 +34,8 @@ export interface AgentCardItem {
   running?: boolean;
   /** 未安装时主按钮的文案；默认「去官网下载」，走应用内安装引导的软件用「查看安装方法」 */
   installLabel?: string;
+  /** 未安装时代替默认说明的一句话（例如：装的是桌面版，而这里配置的是命令行版） */
+  uninstalledNote?: string;
   /** 配置好之后，告诉用户去软件的哪里使用（可选） */
   doneHint?: string;
   /** 配置已保存、但还差一步才能用（例如本地连接服务没有就绪） */
@@ -163,7 +165,7 @@ function describe(
       return {
         badge: "未安装",
         badgeDot: grey,
-        sentence: `模型已配置好，但还没有安装 ${agent.name}`,
+        sentence: agent.uninstalledNote ?? `模型已配置好，但还没有安装 ${agent.name}`,
         tone: "normal",
         mainLabel: agent.installLabel ?? "去官网下载",
         mainAction: "install",
@@ -205,7 +207,7 @@ function describe(
   return {
     badge: "未安装",
     badgeDot: grey,
-    sentence: `还没有安装 ${agent.name}`,
+    sentence: agent.uninstalledNote ?? `还没有安装 ${agent.name}`,
     tone: "normal",
     mainLabel: agent.installLabel ?? "去官网下载",
     mainAction: "install",

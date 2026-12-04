@@ -209,10 +209,12 @@ pub fn get_claude_config() -> Result<ClaudeConfig, AppError> {
     let claude_cli = crate::app_paths::detect_claude_cli_path();
     let saved_paths = crate::app_paths::load_app_paths();
 
-    let has_saved_path = saved_paths
-        .claude_cli_path
-        .as_deref()
-        .is_some_and(|p| !p.is_empty() && std::path::Path::new(p).exists());
+    // 早先的自动探测可能把 Claude 桌面版存成了 CLI 路径；它不是命令行版，不算数。
+    let has_saved_path = saved_paths.claude_cli_path.as_deref().is_some_and(|p| {
+        !p.is_empty()
+            && Path::new(p).exists()
+            && !crate::app_paths::is_claude_desktop_path(Path::new(p))
+    });
 
     let is_installed = config_exists || claude_cli.exists || has_saved_path;
 

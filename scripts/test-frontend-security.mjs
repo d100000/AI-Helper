@@ -222,8 +222,10 @@ class Harness {
       modules.set(relative, exports);
       return exports;
     };
+    const lobby = component === "AgentMatrixLobby";
     const updater = component === "useAppUpdater" || component === "ForceUpdateModal";
     const filename = updater ? "src/components/ForceUpdateModal.tsx"
+      : lobby ? "src/components/workbench/AgentMatrixLobby.tsx"
       : component === "AccountBalanceCard" ? "src/components/AccountBalanceCard.tsx"
       : component === "PersonalCenterPanel" ? "src/components/account/PersonalCenterPanel.tsx"
       : component === "UsageLogsPanel" ? "src/components/account/UsageLogsPanel.tsx"
@@ -231,7 +233,7 @@ class Harness {
       : component === "AuthProvider" ? "src/lib/useAuth.tsx"
       : component === "TokenSelectModal" ? "src/components/auth/TokenSelectModal.tsx"
         : component === "ApiKeyInput" ? "src/components/ApiKeyInput.tsx" : "src/components/ChannelGroupMonitor.tsx";
-    this.fn = load(filename, updater ? undefined : component)[component];
+    this.fn = load(filename, updater || lobby ? undefined : component)[component];
     this.groupPricing = load("src/lib/groupPricing.ts");
     this.boundTokenGroup = load("src/lib/useBoundTokenGroup.ts");
   }
@@ -1281,6 +1283,73 @@ test("token modal reads the local list on open and forces a server read only on 
   assert.ok(reads.every((args) => !args[1]), "opening the modal must not bypass the local cache");
   await h.capture.loadTokens(true); await settle(h);
   assert.equal(reads.at(-1)[1], true);
+});
+
+// Home page: mount the real lobby with mocked detection and read what each card is told.
+async function lobbyCards({ detected = [], configs = {} } = {}) {
+  const env = environment();
+  const info = (app_type) => ({ app_type, exists: detected.includes(app_type),
+    path: detected.includes(app_type) ? `/fake/${app_type}` : "", source: "test", is_running: false });
+  const config = (name, base) => async () => ({ ...base, ...configs[name] });
+  Object.assign(env.api, {
+    detectAllAppPaths: async () =>
+      ["claude", "codex", "chatgpt", "workbuddy", "acciowork", "cursor", "dsh", "claude_desktop"].map(info),
+    getAppPaths: async () => ({}),
+    getClaudeConfig: config("claude", { api_key: "", model: "" }),
+    getCodexConfig: config("codex", { api_key: "", model: "" }),
+    getCursorConfig: config("cursor", { api_key: "", model: "" }),
+    getWorkbuddyConfig: config("workbuddy", { api_key: "", model: "", configured_models: [] }),
+    getAccioConfig: config("acciowork", { api_key: "", model: "" }),
+    getDshConfig: config("dsh", { routes: [] }),
+    updateTray: async () => {},
+  });
+  const h = await ready("AgentMatrixLobby", env, { onSelectTool() {}, onOpenEnvironmentCheck() {} });
+  const cards = {};
+  (function visit(node) {
+    if (Array.isArray(node)) return node.forEach(visit);
+    if (!node || typeof node !== "object") return;
+    if (node.type === "AgentCard") cards[node.props.agent.id] = node.props.agent;
+    visit(node.props?.children);
+  })(h.tree);
+  h.unmount();
+  return cards;
+}
+const leftover = { config_exists: true, is_installed: true };
+const written = { ...leftover, api_key: "sk-fake-test-only" };
+
+test("home page never treats the Claude desktop app as the Claude Code CLI", async () => {
+  // Only the desktop app is installed: no configure, no open, and the card says why.
+  let claude = (await lobbyCards({ detected: ["claude_desktop"], configs: { claude: leftover } }))["claude-cli"];
+  assert.equal(claude.status, "uninstalled");
+  assert.equal(claude.appExists, false);
+  assert.match(claude.uninstalledNote, /桌面版/);
+  // Configured before this was understood: still nothing to open.
+  claude = (await lobbyCards({ detected: ["claude_desktop"], configs: { claude: written } }))["claude-cli"];
+  assert.equal(claude.status, "installed");
+  assert.equal(claude.appExists, false);
+  assert.match(claude.uninstalledNote, /桌面版/);
+  // With the CLI installed next to the desktop app the card behaves as usual.
+  claude = (await lobbyCards({ detected: ["claude", "claude_desktop"], configs: { claude: written } }))["claude-cli"];
+  assert.equal(claude.appExists, true);
+  assert.equal(claude.uninstalledNote, undefined);
+});
+
+test("home page offers to open software only when it can be started", async () => {
+  const configs = { claude: written, codex: written, workbuddy: written,
+    dsh: { is_installed: true, routes: [{ kind: "domestic", configured: true, api_key: "sk-fake-test-only", models: ["fake-model"] }] } };
+  const ids = ["claude-cli", "codex-cli", "workbuddy-app", "dsh-app"];
+  // A config file left on disk is not an installed program.
+  const missing = await lobbyCards({ configs });
+  for (const id of ids) {
+    assert.equal(missing[id].status, "installed", id);
+    assert.equal(missing[id].appExists, false, id);
+  }
+  assert.equal(missing["claude-cli"].uninstalledNote, undefined);
+  const present = await lobbyCards({ detected: ["claude", "codex", "workbuddy", "dsh"], configs });
+  for (const id of ids) assert.equal(present[id].appExists, true, id);
+  // Detection can miss an install, so a leftover config still allows configuring.
+  const fresh = await lobbyCards({ configs: { claude: leftover } });
+  assert.equal(fresh["claude-cli"].status, "unconfigured");
 });
 
 let failed = 0;
