@@ -1,0 +1,78 @@
+# 编辑日志
+
+这个项目由 Claude 和 Codex 一起修改。每次改完代码、配置、脚本或文档，在这里加一条；每次 push、打标签或发布 Release，在「上传日志」加一行。开工前先读最上面几条，了解另一方刚改了什么、留下了什么没做完。
+
+怎么写、什么时候写，见 `.agents/skills/edit-log/SKILL.md`。这个仓库是公开的：不要写密钥、令牌、账号、邮箱、本机路径或客户信息。
+
+## 编辑日志
+
+新的在上。时间是写日志那台电脑的本地时间。
+
+<!-- EDIT-LOG:新条目加在这一行下面 -->
+
+### 2026-12-05 01:30 · Claude · 新增编辑日志和 edit-log Skill
+
+- **分支**：main
+- **改动**：新增本文件，补录了这个 fork 到目前为止的提交和上传记录。新增 `.agents/skills/edit-log/SKILL.md`，规定每次修改后加一条编辑记录、每次上传后加一行上传记录。
+- **文件**：`docs/EDIT_LOG.md`、`.agents/skills/edit-log/SKILL.md`
+- **仅本机**：`CLAUDE.md` 和 `AGENTS.md` 各加了一条指向本日志的规则；`.claude/skills/edit-log` 和 `.codex/skills/edit-log` 是指向上面那个 Skill 的软链接。这四处都被 `.gitignore` 忽略，换一台电脑或换一个工作目录需要重新建。
+- **验证**：软链接能读到同一份 `SKILL.md`。没有在 Codex 里实际运行确认它能发现这个 Skill。
+
+### 2026-12-05 00:10 · Claude · 不再把 Claude 桌面版当成命令行版 Claude Code
+
+- **分支**：`fix/claude-desktop-detection`，已快进合并到本地 main（`951ce88b`）
+- **改动**：Claude 桌面版和它自带的那份 Claude Code 进程名都是 `claude`，之前会被认成正在运行的命令行版，首页卡片因此显示「打开」，点了报「未找到 Claude CLI 安装路径」，「重新打开」还会把桌面版关掉。现在桌面版的路径不参与命令行版的进程匹配、保存路径和启动，另外单独报告为 `claude_desktop`（只用于提示）。首页卡片只有在软件真的能启动时才显示「打开」，磁盘上留有配置文件不再算已安装（Claude Code、ChatGPT/Codex、WorkBuddy、DeepSeek Harness）。只装了桌面版时，Claude Code 卡片会说明需要另外安装命令行版，并给安装指南。
+- **文件**：`src-tauri/src/app_paths.rs`、`process_manager.rs`、`claude.rs`；`src/components/workbench/AgentMatrixLobby.tsx`、`AgentCard.tsx`；`src/lib/api.ts`、`src/types.ts`；`scripts/test-frontend-security.mjs`
+- **验证**：Rust 517 个测试通过，前端 85 项通过（新增 2 条首页回归测试），类型检查、clippy、`cargo fmt` 通过。在只装了桌面版的 Mac 上，修复前探测结果是「正在运行的 Claude Code」，修复后是「未找到」。
+- **遗留**：没有在打包后的应用里点过；Windows 上桌面版的路径特征来自文档，没有实测。这个修复不在任何已发布的版本里。只装了桌面版的用户仍然不能在 Claude 桌面版里用网关，那需要另外做（在终端里启动桌面版自带的 Claude Code，或给桌面版写第三方推理配置），都还没开始。
+
+### 2026-12-01 21:20 · Claude · GitHub API 不通时自动更新仍能工作
+
+- **分支**：`fix/macos-update-fallback`（`afe5d71e`），没有合并
+- **改动**：检查更新时 `api.github.com` 失败，改为回退到带签名的 `releases/latest/download/latest.json`；静默检查失败后 15 分钟重试，不再等 6 小时。
+- **文件**：`src-tauri/src/macos_updater.rs`、`src/components/ForceUpdateModal.tsx`
+- **遗留**：已推送但没有 PR，没跑过 CI。已发布的 v1.0.88-macos.7 不含这个回退，连不上 `api.github.com` 时检查更新会静默失败。
+
+### 补录：2026-11-27 至 2026-11-29（来自 git 历史）
+
+这些提交发生在本日志建立之前，只有提交说明，没有当时的验证记录。「未署名」表示提交里没有写是谁改的。
+
+| 提交时间 | 谁 | 提交 | 改动 |
+| --- | --- | --- | --- |
+| 11-29 16:28 | 未署名 | `e779caff` | 打包测试改用真正的 Node 读取测试数据 |
+| 11-29 16:19 | 未署名 | `a345c5ab` | 手动运行云端发布时，需要明确选择才共享测试产物 |
+| 11-29 16:17 | 未署名 | `007f143f` | 新增云端发布流程：在 GitHub 上构建、签名、公证 macOS 版 |
+| 11-29 15:51 | 未署名 | `d26701d8` | macOS 版从本仓库的 GitHub Releases 自动更新，更新清单带签名校验 |
+| 11-29 13:33 | Claude | `671560cb` | 发布说明按实际发布的构建命名（v1.0.88-macos.6） |
+| 11-29 13:15 | Claude | `a1548391` | 技能广场：给 WorkBuddy、Codex、Claude Code、DeepSeek Harness 一键添加技能 |
+| 11-29 13:15 | Claude | `ed23324a` | 托盘显示状态和余额；配置失败时给出下一步按钮 |
+| 11-29 02:30 | Claude | `4060a23d` | 首页显示版本和构建时间；配置成功后给出确认 |
+| 11-29 01:09 | Claude | `980cbad4` | 每个客户端都写入模型真实的上下文窗口 |
+| 11-29 01:09 | Claude | `92331c10` | WorkBuddy 模型同步、环境变量冲突检查、新版本提示、更易懂的报错 |
+| 11-28 15:28 | Claude | `7ad67719` | 本仓库开始发布自己的 Apple Silicon 构建（`-macos.N` 标签） |
+| 11-28 15:09 | Claude | `1414a0a2` | 社区入口（QQ、微信、抖音）改为后台可配置 |
+| 11-28 15:09 | Claude | `172b3152` | 首页列出全部 WorkBuddy 模型、官方下载链接，列表默认展开 |
+| 11-28 15:09 | Claude | `26d02ab6` | 配置 Claude Code 后跳过它首次启动的登录流程 |
+| 11-28 15:09 | Claude | `0124f01b` | macOS 上按应用包识别 WorkBuddy |
+| 11-28 13:03 | Claude | `5ffe6309` | Codex 在 macOS 上能拿到 API key；去掉被忽略的 `api` 字段 |
+| 11-28 13:03 | Claude | `3dcbe75a` | 面向新手的首页；每款软件可以单独恢复为官方 |
+| 11-27 22:46 | 未署名 | `3f1ef9d1` | 简化 macOS 下载和安装说明 |
+| 11-27 22:40 | 未署名 | `f2ebbd6b` | 新增 macOS 命令行安装脚本 |
+
+## 上传日志
+
+新的在上。记录 push、标签、Release 和发布流程的运行，包括失败的。
+
+<!-- UPLOAD-LOG:新记录作为表格的第一行，加在表头分隔行的下面 -->
+
+| 时间 | 谁 | 动作 | 目标 | 提交 | 结果 |
+| --- | --- | --- | --- | --- | --- |
+| 2026-12-05 01:10 | Claude | push | `origin/main` | `951ce88b` | 未完成：这台电脑没有登录 GitHub，等登录后重试 |
+| 2026-12-05 00:10 | Claude | push | `origin/fix/claude-desktop-detection` | `951ce88b` | 失败：原因同上，之后改为合并进 main 再推 |
+| 2026-12-01 | 未署名 | push | `origin/fix/macos-update-fallback` | `afe5d71e` | 成功；没有开 PR |
+| 2026-11-29 08:28 UTC | 未署名 | push | `origin/main` | `e779caff` | 成功，CI 通过 |
+| 2026-11-29 08:18 UTC | 未署名 | 发布流程 | macOS Cloud Release，手动运行两次 | main | 两次都被取消；云端发布到现在没有成功过 |
+| 2026-11-29 07:52 UTC | 未署名 | Release | `v1.0.88-macos.7` | `d26701d8` | 已发布，GitHub 标为 latest。附件：DMG、`.app.tar.gz`、`latest.json`、`latest.json.sig`、`SHA256SUMS.txt`。第一个带自动更新的版本 |
+| 2026-11-29 06:38 UTC | 未署名 | Release | `v1.0.88-macos.6` | `671560cb` | 已发布。附件：DMG、PKG、`SHA256SUMS.txt`；没有自动更新包 |
+| 2026-11-28 08:50 UTC | 未署名 | Release | `v1.0.88-macos.2` | `7ad67719` | 已发布。附件：DMG、PKG、`SHA256SUMS.txt` |
+| 2026-11-27 16:02 UTC | 未署名 | Release | `v1.0.88-macos.1` | `3f1ef9d1` | 已发布，没有附件 |
