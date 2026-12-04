@@ -10,7 +10,10 @@ release/
 CLAUDE.md
 AGENTS.md
 GEMINI.md
-/.claude
+/.claude/*
+!/.claude/rules/
+/.claude/rules/*
+!/.claude/rules/edit-log.md
 /.codex
 /.gemini
 /.cc-switch

@@ -4,11 +4,27 @@
 
 怎么写、什么时候写，见 `.agents/skills/edit-log/SKILL.md`。这个仓库是公开的：不要写密钥、令牌、账号、邮箱、本机路径或客户信息。
 
+## 在 Claude 和 Codex 之间接手
+
+- **共用一个工作目录**时，另一款软件能立即读到已保存的文件。先运行 `git status -sb`，再看本页最新的编辑和上传记录，确认分支、未提交改动及待办。写日志前重新读取，保留另一方刚加的条目。
+- **使用不同克隆或工作树**时，先确认对方工作的分支与 PR。另一台电脑只能取得已推送的提交。运行 `git fetch origin` 后，再用 `git status -sb` 核对当前分支与上游的差距；若工作区干净且只落后上游，可用 `git pull --ff-only` 同步。若分支已分叉，先比较两边的提交和日志，再合并双方的条目。
+- **交给下一位时**，在编辑记录里写明改了什么、实际验证结果和遗留事项。上传表注明远端分支或 PR 链接，并区分已推送、已合并和已发布。两份提交哈希不同但内容相同时，可用 `git rev-parse '<提交>^{tree}'` 核对整棵文件树。
+
+新克隆中，Codex 的入口是 [.agents/skills/edit-log/SKILL.md](../.agents/skills/edit-log/SKILL.md)，Claude Code 的入口是 [.claude/rules/edit-log.md](../.claude/rules/edit-log.md)。两者都指向本页。
+
 ## 编辑日志
 
 新的在上。时间是写日志那台电脑的本地时间。
 
 <!-- EDIT-LOG:新条目加在这一行下面 -->
+
+### 2026-12-05 01:32 +07:00 · Codex · 新克隆可从 Claude Code 和 Codex 接手同一份日志
+
+- **分支**：本地 `main`，交接文档随合并请求上传。
+- **改动**：给 Claude Code 增加随仓库分发的项目规则，沿用 Codex 的 `edit-log` 技能；贡献指南和两款工具都指向本页。补充同一目录、不同工作树和跨机器接手时的同步步骤。
+- **文件**：`.claude/rules/edit-log.md`、`.gitignore`、`CONTRIBUTING.md`、`docs/EDIT_LOG.md`。
+- **验证**：在隔离的 Git 仓库中，Codex CLI 的 `skills/list` 识别并启用了本仓库的 `edit-log`；空仓库对照为零。已检查交接链接、公开文件和七个本机私有路径的 Git 忽略规则。
+- **遗留**：Claude Code 的入口已做文件与链接检查，尚未在其 CLI 中做会话验证。
 
 ### 2026-12-05 01:30 · Claude · 新增编辑日志和 edit-log Skill
 
@@ -67,6 +83,8 @@
 
 | 时间 | 谁 | 动作 | 目标 | 提交 | 结果 |
 | --- | --- | --- | --- | --- | --- |
+| 2026-12-05 01:25 +07:00 | Codex | PR | [#1](https://github.com/d100000/AI-Helper/pull/1) → `main` | `ffabab4a` | 已创建，开始跨平台 CI |
+| 2026-12-05 01:25 +07:00 | Codex | push | `origin/fix/claude-desktop-detection` | `ffabab4a` | 通过 GitHub 应用上传；与本地 `951ce88b` 的文件树一致 |
 | 2026-12-05 01:10 | Claude | push | `origin/main` | `951ce88b` | 未完成：这台电脑没有登录 GitHub，等登录后重试 |
 | 2026-12-05 00:10 | Claude | push | `origin/fix/claude-desktop-detection` | `951ce88b` | 失败：原因同上，之后改为合并进 main 再推 |
 | 2026-12-01 | 未署名 | push | `origin/fix/macos-update-fallback` | `afe5d71e` | 成功；没有开 PR |
