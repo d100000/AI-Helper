@@ -65,6 +65,7 @@ Release builds must go through the Tauri CLI. Do not ship a bare `cargo build --
 ## Pull request guidelines / PR 约定
 
 - Keep changes focused; one topic per PR. / 每个 PR 只做一件事。
+- Claude 和 Codex 共用一份[编辑日志](docs/EDIT_LOG.md)。切换工具、分支或工作目录前先核对最近记录，改完后把交接信息和代码一起提交。
 - Use [Conventional Commits](https://www.conventionalcommits.org/) style messages, e.g. `fix(cursor): ...`, `feat(website): ...`.
 - When a client writer changes, preserve fields AI Helper does not own — existing user settings must survive byte-for-byte where possible. / 修改客户端配置写入逻辑时，必须保留非 AI Helper 管理的字段。
 - Don't commit build output (`output/`, `release/`, installers) or signing keys. / 不要提交构建产物、安装包或签名密钥。
