@@ -20,10 +20,10 @@
 
 ### 2026-12-05 01:34 +07:00 · Codex · 收录同类配置工具调研
 
-- **分支**：本地 `main`，调研材料单独提交。
+- **分支**：`codex/configuration-tool-research`，合并目标和最新状态见 [PR #3](https://github.com/d100000/AI-Helper/pull/3)。
 - **改动**：收录一份中文报告和五份来源笔记，便于核对产品建议与原始观察。公开版代理笔记将涉及第三方客户端拦截和凭据的操作细节概括为功能对比，原稿已在本机备份。
 - **文件**：`reports/`、`research_notes/`、`docs/EDIT_LOG.md`。
-- **验证**：已读取六份 Markdown 文件，检查了标题和编码；573 处引用均为 HTTPS 链接。未逐条检查外站是否在线。
+- **验证**：在全新克隆中确认六份文档、两款工具的入口和共享日志齐全。已读取六份 Markdown 文件，573 处引用均为 HTTPS 链接。未逐条检查外站是否在线。
 
 ### 2026-12-05 01:32 +07:00 · Codex · 新克隆可从 Claude Code 和 Codex 接手同一份日志
 
@@ -90,6 +90,10 @@
 
 | 时间 | 谁 | 动作 | 目标 | 提交 | 结果 |
 | --- | --- | --- | --- | --- | --- |
+| 2026-12-05 01:36 +07:00 | Codex | 合并 | [#2](https://github.com/d100000/AI-Helper/pull/2) → `main` | `0685328d` | 共享日志和两款工具的交接入口已进入默认分支 |
+| 2026-12-05 01:36 +07:00 | Codex | 合并 | [#1](https://github.com/d100000/AI-Helper/pull/1) → `main` | `808e0780` | Claude 检测修复已进入默认分支；[跨平台 CI](https://github.com/d100000/AI-Helper/actions/runs/47397612029) |
+| 2026-12-05 01:35 +07:00 | Codex | PR | [#3](https://github.com/d100000/AI-Helper/pull/3) | `4c160808` | 六份调研文档已上传，合并结果见 PR |
+| 2026-12-05 01:35 +07:00 | Codex | push | `origin/codex/configuration-tool-research` | `4c160808` | 成功，与本地 `52362e3e` 的文件树一致 |
 | 2026-12-05 01:33 +07:00 | Codex | PR | [#2](https://github.com/d100000/AI-Helper/pull/2) | `e6e6d40a` | 交接文档已提交审阅，基于 #1 的修复 |
 | 2026-12-05 01:33 +07:00 | Codex | push | `origin/codex/shared-edit-log` | `e6e6d40a` | 成功，包含 Claude 的日志和 Codex 的交接规则；与本地 `d77e080d` 的文件树一致 |
 | 2026-12-05 01:25 +07:00 | Codex | PR | [#1](https://github.com/d100000/AI-Helper/pull/1) → `main` | `ffabab4a` | 已创建，开始跨平台 CI |
