@@ -23,6 +23,12 @@ fn normalize_launch_path(app_type: &str, raw_path: &str) -> Option<String> {
 
     let path = Path::new(trimmed);
 
+    // Claude 桌面版和它自带的 Claude Code 不是命令行版：早先的自动探测可能把它们
+    // 存成了 Claude CLI 路径，这里拒绝，改走重新探测。
+    if app_type == "claude" && crate::app_paths::is_claude_desktop_path(path) {
+        return None;
+    }
+
     #[cfg(target_os = "windows")]
     {
         if path.is_file() {
@@ -51,11 +57,6 @@ fn normalize_launch_path(app_type: &str, raw_path: &str) -> Option<String> {
 
     #[cfg(not(target_os = "windows"))]
     {
-        // `app_type` is only needed to map installation directories to
-        // executable names on Windows. Keep the parameter in the shared
-        // signature so callers remain platform-independent without tripping
-        // `-D warnings` on Unix/macOS builds.
-        let _ = app_type;
         path.exists().then(|| path.to_string_lossy().to_string())
     }
 }
@@ -946,6 +947,33 @@ mod tests {
         assert_eq!(
             normalize_launch_path("cursor", directory.path().to_str().unwrap()),
             None
+        );
+    }
+
+    #[test]
+    fn claude_desktop_paths_are_refused_as_the_claude_cli() {
+        let root = tempfile::tempdir().unwrap();
+        // 桌面版自带的 Claude Code：文件真实存在，也不能当命令行版启动
+        let bundled = root
+            .path()
+            .join("Claude/claude-code/2.1.335/abc/claude.app/Contents/MacOS/claude");
+        let cli = root.path().join("bin/claude");
+        for file in [&bundled, &cli] {
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, b"test").unwrap();
+        }
+        assert_eq!(
+            normalize_launch_path("claude", bundled.to_str().unwrap()),
+            None
+        );
+        assert_eq!(
+            normalize_launch_path("claude", cli.to_str().unwrap()),
+            Some(cli.to_string_lossy().to_string())
+        );
+        // 只对 Claude Code 生效，其他软件的路径规则不变
+        assert_eq!(
+            normalize_launch_path("codex", bundled.to_str().unwrap()),
+            Some(bundled.to_string_lossy().to_string())
         );
     }
 

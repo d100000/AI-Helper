@@ -192,6 +192,42 @@ fn in_mac_bundle_identified(exe: Option<&Path>, names: &[&str], id_markers: &[&s
             .is_some_and(|bundle| mac_bundle_id_matches(&bundle, id_markers))
 }
 
+/// Bundle identifier of the Claude desktop app (`Claude.app`).
+const CLAUDE_DESKTOP_BUNDLE_ID: &str = "com.anthropic.claudefordesktop";
+
+/// macOS: the Claude desktop app bundle that `path` is, or is the main
+/// executable of. The copy of Claude Code the app keeps for its own sessions
+/// is wrapped in a `claude.app` as well, under a different identifier.
+fn claude_desktop_bundle_of(path: &Path) -> Option<PathBuf> {
+    let bundle = if path.extension().is_some_and(|ext| ext == "app") {
+        path.to_path_buf()
+    } else {
+        mac_main_bundle_of(path)?
+    };
+    let named_claude = bundle
+        .file_stem()
+        .is_some_and(|stem| stem.to_string_lossy().eq_ignore_ascii_case("claude"));
+    (named_claude && mac_bundle_id_matches(&bundle, &[CLAUDE_DESKTOP_BUNDLE_ID])).then_some(bundle)
+}
+
+/// Whether `path` belongs to the Claude desktop app rather than the Claude
+/// Code CLI: the app itself, or the private copy of Claude Code it downloads
+/// into its data folder for its own sessions. Neither is the user's CLI. The
+/// app pins its own API host, so the settings AI Helper writes do not reach
+/// it, and treating it as the CLI would make「重新打开」quit the app.
+pub fn is_claude_desktop_path(path: &Path) -> bool {
+    let text = path.to_string_lossy().to_lowercase().replace('\\', "/");
+    // macOS: ~/Library/Application Support/Claude/claude-code/<version>/<build>/claude.app/…
+    // Windows keeps the same folder in the app's data directory; `Claude-3p`
+    // is the app's third-party-inference profile.
+    text.contains("/claude/claude-code/")
+        || text.contains("/claude-3p/claude-code/")
+        // Windows installs: Squirrel (%LOCALAPPDATA%\AnthropicClaude) and MSIX.
+        || text.contains("/anthropicclaude/")
+        || text.contains("/windowsapps/claude_")
+        || claude_desktop_bundle_of(path).is_some()
+}
+
 /// macOS: the path to report for a detected app. A binary inside a bundle is
 /// reported as the bundle itself, which is what `open` expects; opening the
 /// inner binary would start it in a Terminal window instead.
@@ -232,9 +268,12 @@ fn matches_process(
                 && !name_lower.contains("crashpad")
         }
         "claude" => {
-            name_lower == "claude.exe"
-                || name_lower == "claude"
-                || (name_lower == "node.exe" && cmd_line.contains("claude"))
+            // Claude 桌面版的主程序也叫 Claude，它给自己会话用的 Claude Code 进程也叫
+            // claude：都不是命令行版，不能被当成它来探测、重启或结束。
+            !exe_path.is_some_and(is_claude_desktop_path)
+                && (name_lower == "claude.exe"
+                    || name_lower == "claude"
+                    || (name_lower == "node.exe" && cmd_line.contains("claude")))
         }
         "codex" => {
             // 排除 ChatGPT Store 客户端内置的辅助服务 (如 codex-windows-sandbox-service)
@@ -465,6 +504,50 @@ pub fn detect_claude_cli_path_internal(
 pub fn detect_claude_cli_path() -> DetectedPathInfo {
     let (is_running, running_exe) = inspect_target_process("claude");
     detect_claude_cli_path_internal(is_running, running_exe)
+}
+
+/// 探测 Claude 桌面版（`Claude.app`）。它不是命令行版 Claude Code：这里只用来告诉
+/// 用户「装的是桌面版」，它不参与进程匹配，也不会被启动、重启或结束。
+fn claude_desktop_info(running: Option<PathBuf>, installed: Option<PathBuf>) -> DetectedPathInfo {
+    let is_running = running.is_some();
+    let source = if is_running {
+        "running_process"
+    } else if installed.is_some() {
+        "standard_dir"
+    } else {
+        "not_found"
+    };
+    let bundle = running.or(installed);
+    DetectedPathInfo {
+        app_type: "claude_desktop".to_string(),
+        path: bundle
+            .as_deref()
+            .map(|path| path.to_string_lossy().to_string())
+            .unwrap_or_default(),
+        exists: bundle.is_some(),
+        source: source.to_string(),
+        is_running,
+        extra_info: bundle.map(|_| "Claude 桌面版，不是命令行版 Claude Code".to_string()),
+    }
+}
+
+/// 复用一次进程扫描结果探测 Claude 桌面版。目前只识别 macOS 上的安装。
+fn detect_claude_desktop_with_system(system: &System) -> DetectedPathInfo {
+    #[cfg(target_os = "macos")]
+    {
+        let running = system
+            .processes()
+            .values()
+            .find_map(|proc| proc.exe().and_then(claude_desktop_bundle_of));
+        let installed = find_mac_bundle(&["Claude.app"])
+            .filter(|bundle| mac_bundle_id_matches(bundle, &[CLAUDE_DESKTOP_BUNDLE_ID]));
+        claude_desktop_info(running, installed)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = system;
+        claude_desktop_info(None, None)
+    }
 }
 
 /// 探测 Codex CLI 路径 (内部复用进程扫描结果)
@@ -1649,6 +1732,7 @@ pub fn detect_all_app_paths() -> Vec<DetectedPathInfo> {
         detect_accio_client_path_internal(accio_run, accio_exe),
         detect_cursor_client_path_internal(cursor_run, cursor_exe),
         detect_dsh_client_path_internal(dsh_run, dsh_exe),
+        detect_claude_desktop_with_system(&system),
     ];
 
     // 静默自愈：若保存的配置路径物理失效或尚未持久化，自动写回已探测到的最新有效路径
@@ -1907,6 +1991,107 @@ mod tests {
 
         let accio = Path::new("/Applications/Accio Work.app/Contents/MacOS/Electron");
         assert!(matches_process("acciowork", "electron", "", Some(accio)));
+    }
+
+    #[test]
+    fn claude_desktop_app_is_never_the_claude_cli() {
+        // 桌面版主程序叫 Claude，进程名转小写后和命令行版一模一样
+        let desktop = Path::new("/Applications/Claude.app/Contents/MacOS/Claude");
+        assert!(is_claude_desktop_path(desktop));
+        assert!(!matches_process("claude", "claude", "", Some(desktop)));
+
+        // 桌面版给自己的会话用的那份 Claude Code
+        let bundled = Path::new(
+            "/Users/me/Library/Application Support/Claude/claude-code/2.1.335/b86f1352acdc/claude.app/Contents/MacOS/claude",
+        );
+        assert!(is_claude_desktop_path(bundled));
+        assert!(!matches_process("claude", "claude", "", Some(bundled)));
+
+        for windows in [
+            r"C:\Users\me\AppData\Local\AnthropicClaude\app-1.2.3\claude.exe",
+            r"C:\Program Files\WindowsApps\Claude_1.2.3.0_x64__pzs8sxrjxfjjc\app\Claude.exe",
+            r"C:\Users\me\AppData\Roaming\Claude\claude-code\2.1.335\claude.exe",
+            r"C:\Users\me\AppData\Local\Claude-3p\claude-code\2.1.335\abc\claude.exe",
+        ] {
+            let exe = Path::new(windows);
+            assert!(is_claude_desktop_path(exe), "{windows}");
+            assert!(!matches_process("claude", "claude.exe", "", Some(exe)));
+        }
+
+        // 真正的命令行版照常识别
+        for cli in [
+            "/opt/homebrew/bin/claude",
+            "/Users/me/.local/bin/claude",
+            "/Users/me/.local/share/claude/versions/2.1.335",
+            "/Users/me/.nvm/versions/node/v22.1.0/bin/claude",
+            "/opt/homebrew/lib/node_modules/@anthropic-ai/claude-code/cli.js",
+            r"C:\Users\me\.local\bin\claude.exe",
+        ] {
+            let exe = Path::new(cli);
+            assert!(!is_claude_desktop_path(exe), "{cli}");
+            assert!(matches_process("claude", "claude", "", Some(exe)));
+        }
+        assert!(matches_process("claude", "claude", "", None));
+
+        // 本机开着 Claude 桌面版时，探测结果也不能是它
+        let detected = detect_claude_cli_path();
+        assert!(!is_claude_desktop_path(Path::new(&detected.path)));
+    }
+
+    #[test]
+    fn claude_desktop_bundle_is_told_apart_by_its_identifier() {
+        let root = tempfile::tempdir().unwrap();
+        let plist = |id: &str| {
+            format!("<?xml version=\"1.0\"?><plist><dict><key>CFBundleIdentifier</key><string>{id}</string></dict></plist>")
+        };
+        let desktop = root.path().join("Claude.app");
+        // 命令行版自己的 `claude.app` 外壳（标识不同），放在桌面版数据目录之外
+        let wrapper = root.path().join("cli/claude.app");
+        for (bundle, id) in [
+            (&desktop, "com.anthropic.claudefordesktop"),
+            (&wrapper, "com.anthropic.claude-code"),
+        ] {
+            std::fs::create_dir_all(bundle.join("Contents/MacOS")).unwrap();
+            std::fs::write(bundle.join("Contents/Info.plist"), plist(id)).unwrap();
+        }
+
+        let main = desktop.join("Contents/MacOS/Claude");
+        assert_eq!(claude_desktop_bundle_of(&main), Some(desktop.clone()));
+        // 保存下来的路径也可能是 .app 本身
+        assert_eq!(claude_desktop_bundle_of(&desktop), Some(desktop.clone()));
+        assert!(is_claude_desktop_path(&desktop));
+
+        let wrapped_cli = wrapper.join("Contents/MacOS/claude");
+        assert_eq!(claude_desktop_bundle_of(&wrapped_cli), None);
+        assert!(!is_claude_desktop_path(&wrapped_cli));
+        assert!(matches_process("claude", "claude", "", Some(&wrapped_cli)));
+
+        // 桌面版的辅助进程属于它自己的 Helper.app，不算主程序
+        let helper =
+            desktop.join("Contents/Frameworks/Claude Helper.app/Contents/MacOS/Claude Helper");
+        assert_eq!(claude_desktop_bundle_of(&helper), None);
+    }
+
+    #[test]
+    fn claude_desktop_is_reported_separately_from_the_cli() {
+        let missing = claude_desktop_info(None, None);
+        assert_eq!(missing.app_type, "claude_desktop");
+        assert!(!missing.exists && !missing.is_running && missing.path.is_empty());
+        assert_eq!(missing.source, "not_found");
+
+        let installed = claude_desktop_info(None, Some(PathBuf::from("/Applications/Claude.app")));
+        assert!(installed.exists && !installed.is_running);
+        assert_eq!(installed.path, "/Applications/Claude.app");
+        assert_eq!(installed.source, "standard_dir");
+
+        // 正在运行的那一份优先于标准目录里的
+        let running = claude_desktop_info(
+            Some(PathBuf::from("/Users/me/Applications/Claude.app")),
+            Some(PathBuf::from("/Applications/Claude.app")),
+        );
+        assert!(running.exists && running.is_running);
+        assert_eq!(running.path, "/Users/me/Applications/Claude.app");
+        assert_eq!(running.source, "running_process");
     }
 
     #[test]

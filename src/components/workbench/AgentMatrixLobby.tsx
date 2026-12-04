@@ -461,11 +461,21 @@ export const AgentMatrixLobby: React.FC<AgentMatrixLobbyProps> = ({
         const next = prev.map((item) => {
           if (item.id === "claude-cli") {
             const hasKey = Boolean(claudeCfg?.api_key && claudeCfg.api_key.trim());
-            const exists = Boolean(pathMap["claude"]?.exists || claudeCfg?.is_installed);
+            // 能不能打开只看命令行版本身：留有配置文件不代表装了软件
+            const canOpen = Boolean(pathMap["claude"]?.exists || claudeCfg?.app_path);
+            // 只装了 Claude 桌面版：这里写入的设置对它不生效，命令行版要另外安装，
+            // 所以既不显示「打开」，也不引导去配置
+            const desktopOnly = !canOpen && Boolean(pathMap["claude_desktop"]?.exists);
+            const exists = canOpen || (!desktopOnly && Boolean(claudeCfg?.is_installed));
             return {
               ...item,
               status: (hasKey ? "installed" : exists ? "unconfigured" : "uninstalled") as AgentCardItem["status"],
-              appExists: exists,
+              appExists: canOpen,
+              uninstalledNote: desktopOnly
+                ? hasKey
+                  ? "模型已配置好，但 Claude 桌面版用不上，需要另外安装命令行版"
+                  : "你装的是 Claude 桌面版，这里配置的是命令行版，需要另外安装"
+                : undefined,
               running: isRunning("claude"),
               configuredKey: claudeCfg?.api_key?.trim() || null,
               configuredModel: claudeCfg?.model?.trim() || null,
@@ -478,16 +488,17 @@ export const AgentMatrixLobby: React.FC<AgentMatrixLobbyProps> = ({
             chatgptAppExistsRef.current = Boolean(
               pathMap["chatgpt"]?.exists || (savedChatgpt && savedChatgpt.trim()),
             );
-            const exists = Boolean(
+            const canOpen = Boolean(
               pathMap["chatgpt"]?.exists ||
                 (savedChatgpt && savedChatgpt.trim()) ||
                 pathMap["codex"]?.exists ||
-                codexCfg?.is_installed,
+                codexCfg?.app_path,
             );
+            const exists = canOpen || Boolean(codexCfg?.is_installed);
             return {
               ...item,
               status: (hasKey ? "installed" : exists ? "unconfigured" : "uninstalled") as AgentCardItem["status"],
-              appExists: exists,
+              appExists: canOpen,
               running: isRunning("chatgpt") || isRunning("codex"),
               configuredKey: codexCfg?.api_key?.trim() || null,
               configuredModel: codexCfg?.model?.trim() || null,
@@ -508,7 +519,8 @@ export const AgentMatrixLobby: React.FC<AgentMatrixLobbyProps> = ({
           }
           if (item.id === "workbuddy-app") {
             const hasKey = Boolean(workbuddyCfg?.api_key && workbuddyCfg.api_key.trim());
-            const exists = Boolean(pathMap["workbuddy"]?.exists || workbuddyCfg?.config_exists);
+            const canOpen = Boolean(pathMap["workbuddy"]?.exists || workbuddyCfg?.app_path);
+            const exists = canOpen || Boolean(workbuddyCfg?.config_exists);
             const wbModel =
               workbuddyCfg?.model?.trim() ||
               workbuddyCfg?.configured_models?.[0]?.name ||
@@ -517,7 +529,7 @@ export const AgentMatrixLobby: React.FC<AgentMatrixLobbyProps> = ({
             return {
               ...item,
               status: (hasKey ? "installed" : exists ? "unconfigured" : "uninstalled") as AgentCardItem["status"],
-              appExists: exists,
+              appExists: canOpen,
               running: isRunning("workbuddy"),
               // 与当前模型同一服务地址的条目数，即 AI Helper 一并写入的模型数
               configuredModelCount: (() => {
@@ -548,7 +560,8 @@ export const AgentMatrixLobby: React.FC<AgentMatrixLobbyProps> = ({
             const routes = dshCfg?.routes ?? [];
             const configured = routes.filter((r) => r.configured && r.api_key.trim());
             const primary = configured.find((r) => r.kind === "domestic") ?? configured[0];
-            const exists = Boolean(pathMap["dsh"]?.exists || dshCfg?.is_installed);
+            const canOpen = Boolean(pathMap["dsh"]?.exists || dshCfg?.app_path);
+            const exists = canOpen || Boolean(dshCfg?.is_installed);
             const managedDefault = dshCfg?.default_model?.provider.startsWith("aihelper-")
               ? dshCfg.default_model.model
               : null;
@@ -559,7 +572,7 @@ export const AgentMatrixLobby: React.FC<AgentMatrixLobbyProps> = ({
                 : exists
                   ? "unconfigured"
                   : "uninstalled") as AgentCardItem["status"],
-              appExists: exists,
+              appExists: canOpen,
               running: isRunning("dsh"),
               configuredKey: primary?.api_key?.trim() || null,
               configuredModel: managedDefault || primary?.models[0] || null,

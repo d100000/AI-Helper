@@ -26,7 +26,16 @@ export interface AppPathsConfig {
 }
 
 export interface DetectedPathInfo {
-  app_type: "claude" | "codex" | "chatgpt" | "workbuddy" | "acciowork" | "cursor" | "dsh";
+  /** claude_desktop 是 Claude 桌面版：只用于提示，不是可配置、可启动的命令行版 Claude Code */
+  app_type:
+    | "claude"
+    | "codex"
+    | "chatgpt"
+    | "workbuddy"
+    | "acciowork"
+    | "cursor"
+    | "dsh"
+    | "claude_desktop";
   path: string;
   exists: boolean;
   source: string;

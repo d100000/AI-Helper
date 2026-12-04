@@ -82,7 +82,17 @@ interface PreviewScenario {
 }
 
 const PREVIEW_SCENARIO_KEY = "ai_helper_preview_scenario";
-const PREVIEW_APP_TYPES = ["claude", "codex", "chatgpt", "workbuddy", "acciowork", "cursor", "dsh"];
+// claude_desktop 是 Claude 桌面版：写进 installed 可预览「只装了桌面版、没装命令行版」的卡片
+const PREVIEW_APP_TYPES = [
+  "claude",
+  "codex",
+  "chatgpt",
+  "workbuddy",
+  "acciowork",
+  "cursor",
+  "dsh",
+  "claude_desktop",
+];
 const PREVIEW_RESET_CLIENTS: Record<string, string> = {
   WorkBuddy: "workbuddy",
   "Accio Work": "acciowork",
@@ -118,6 +128,20 @@ function previewScenarioResponse(
           is_running: Boolean(scenario.running?.includes(app_type)),
         })),
       };
+    case "get_claude_config":
+      return configured("claude")
+        ? {
+            value: {
+              config_exists: true,
+              config_path: "~/.claude/settings.json",
+              base_url: "https://bob-api.com",
+              api_key: "preview-key",
+              model: "claude-sonnet-5-5",
+              is_installed: true,
+              app_path: scenario.installed?.includes("claude") ? "/usr/local/bin/claude" : null,
+            },
+          }
+        : null;
     case "get_workbuddy_config":
       return configured("workbuddy")
         ? {
