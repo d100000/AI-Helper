@@ -18,6 +18,13 @@
 
 <!-- EDIT-LOG:新条目加在这一行下面 -->
 
+### 2026-12-05 01:34 +07:00 · Codex · 收录同类配置工具调研
+
+- **分支**：本地 `main`，调研材料单独提交。
+- **改动**：收录一份中文报告和五份来源笔记，便于核对产品建议与原始观察。公开版代理笔记将涉及第三方客户端拦截和凭据的操作细节概括为功能对比，原稿已在本机备份。
+- **文件**：`reports/`、`research_notes/`、`docs/EDIT_LOG.md`。
+- **验证**：已读取六份 Markdown 文件，检查了标题和编码；573 处引用均为 HTTPS 链接。未逐条检查外站是否在线。
+
 ### 2026-12-05 01:32 +07:00 · Codex · 新克隆可从 Claude Code 和 Codex 接手同一份日志
 
 - **分支**：本地 `main`，交接文档随合并请求上传。
@@ -83,6 +90,8 @@
 
 | 时间 | 谁 | 动作 | 目标 | 提交 | 结果 |
 | --- | --- | --- | --- | --- | --- |
+| 2026-12-05 01:33 +07:00 | Codex | PR | [#2](https://github.com/d100000/AI-Helper/pull/2) | `e6e6d40a` | 交接文档已提交审阅，基于 #1 的修复 |
+| 2026-12-05 01:33 +07:00 | Codex | push | `origin/codex/shared-edit-log` | `e6e6d40a` | 成功，包含 Claude 的日志和 Codex 的交接规则；与本地 `d77e080d` 的文件树一致 |
 | 2026-12-05 01:25 +07:00 | Codex | PR | [#1](https://github.com/d100000/AI-Helper/pull/1) → `main` | `ffabab4a` | 已创建，开始跨平台 CI |
 | 2026-12-05 01:25 +07:00 | Codex | push | `origin/fix/claude-desktop-detection` | `ffabab4a` | 通过 GitHub 应用上传；与本地 `951ce88b` 的文件树一致 |
 | 2026-12-05 01:10 | Claude | push | `origin/main` | `951ce88b` | 未完成：这台电脑没有登录 GitHub，等登录后重试 |
