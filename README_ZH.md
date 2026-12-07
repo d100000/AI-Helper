@@ -118,7 +118,7 @@ curl -fsSL https://raw.githubusercontent.com/d100000/AI-Helper/main/scripts/inst
 1. 选择适合当前系统的下载包或命令行安装方式。
 2. 打开 AI Helper，等待它检测已安装的客户端。安装在用户目录时，可以运行 `open "$HOME/Applications/AI Helper.app"`。
 3. 🔑 进入具体 Agent 面板，填写 API 地址、API Key 并选择模型；登录 Bob API 账号后也可以使用一键配置。
-4. 🧪 执行流式连通性测试，测试通过后保存，失败时原配置保持不变。
+4. 🧪 使用本分支构建的版本时，先保存配置，再按需点击软件卡片的「测试接口」检查已保存的地址、密钥和模型。旧版会在保存过程中进行测试。
 5. 🚀 Cursor 和 Accio Work 按面板提示启动本地 Bridge，然后启动或重启目标客户端。
 
 ## 使用教程
@@ -275,7 +275,7 @@ AI Helper 配合 Bob API 服务使用。各面板可选择 BobAPI 官方节点�
 
 ### 如何让 Cursor 使用 glm-5.3 等第三方模型？
 
-在 AI Helper 的 Cursor 面板填写 API 地址、Key 和模型，测试通过后保存，AI Helper 会启动本地 Bridge（默认 `127.0.0.1:8969`）；再点击「接入 AI Helper」修补 Cursor 并注入自定义模型，重启 Cursor 后即可在模型列表中选择。详见 [Cursor 配置教程](https://helper.bob-api.com/guides/cursor-custom-model.html)。
+在 AI Helper 的 Cursor 面板填写 API 地址、Key 和模型并保存，AI Helper 会启动本地 Bridge（默认 `127.0.0.1:8969`）；再点击「接入 AI Helper」修补 Cursor 并注入自定义模型，重启 Cursor 后即可在模型列表中选择。详见 [Cursor 配置教程](https://helper.bob-api.com/guides/cursor-custom-model.html)。
 
 <details>
 <summary>更多问题：Cursor Bridge、Claude Code、Codex CLI、DeepSeek Harness、配置覆盖、托盘运行、macOS 提示“已损坏”</summary>

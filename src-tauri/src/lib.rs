@@ -131,6 +131,12 @@ async fn restart_target_app(
     .map_err(|e| format!("进程任务执行异常: {}", e))?
 }
 
+/// 打开 Claude 桌面版（只打开或调到前台，从不结束它的进程）。
+#[tauri::command]
+async fn open_claude_desktop() -> Result<String, String> {
+    run_blocking(app_paths::open_claude_desktop).await?
+}
+
 #[tauri::command]
 async fn execute_in_terminal(operation_id: String) -> Result<String, String> {
     tokio::task::spawn_blocking(move || process_manager::execute_in_terminal(&operation_id))
@@ -339,6 +345,14 @@ async fn get_workbuddy_config() -> Result<workbuddy::WorkbuddyUIConfig, error::A
 }
 
 #[tauri::command]
+async fn get_workbuddy_test_model(
+) -> Result<Option<workbuddy::WorkbuddyModelEntry>, error::AppError> {
+    run_blocking(workbuddy::get_workbuddy_test_model)
+        .await
+        .map_err(error::AppError::Other)?
+}
+
+#[tauri::command]
 fn set_workbuddy_config(payload: workbuddy::WorkbuddySavePayload) -> Result<(), error::AppError> {
     workbuddy::set_workbuddy_config(payload)
 }
@@ -375,10 +389,13 @@ fn classify_dsh_models(models: Vec<String>) -> Vec<deepseek_harness::DshModelRou
 async fn sync_workbuddy_models(
     payload: workbuddy::WorkbuddySavePayload,
     extra_models: Vec<String>,
+    prune: Option<bool>,
 ) -> Result<workbuddy::WorkbuddySyncResult, error::AppError> {
-    run_blocking(move || workbuddy::sync_workbuddy_models(payload, extra_models))
-        .await
-        .map_err(error::AppError::Other)?
+    run_blocking(move || {
+        workbuddy::sync_workbuddy_models(payload, extra_models, prune.unwrap_or(true))
+    })
+    .await
+    .map_err(error::AppError::Other)?
 }
 
 #[tauri::command]
@@ -1041,6 +1058,7 @@ pub fn run() {
             get_claude_config,
             set_claude_config,
             get_workbuddy_config,
+            get_workbuddy_test_model,
             set_workbuddy_config,
             get_dsh_config,
             set_dsh_config,
@@ -1087,6 +1105,7 @@ pub fn run() {
             browse_app_path,
             check_app_process_status,
             restart_target_app,
+            open_claude_desktop,
             execute_in_terminal,
             fetch_latest_installer_info,
             download_installer_file,

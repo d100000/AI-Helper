@@ -803,7 +803,7 @@ fn load_documents(paths: &[PathBuf]) -> Result<Vec<ModelDocument>, AppError> {
     paths
         .iter()
         .map(|path| {
-            let raw = read_optional_bytes(path)?;
+            let raw = crate::safe_fs::read_optional_no_recovery_locked(path)?;
             let text = std::str::from_utf8(raw.as_deref().unwrap_or_default())
                 .map_err(|error| AppError::Other(format!("WorkBuddy 配置不是 UTF-8: {error}")))?;
             let entries = parse_workbuddy_entries_from_str(text)?;
@@ -1126,6 +1126,28 @@ pub fn read_workbuddy_entries(path: &PathBuf) -> Result<Vec<WorkbuddyModelEntry>
     parse_workbuddy_entries_from_str(&content)
 }
 
+fn default_model(entries: &[WorkbuddyModelEntry]) -> Option<&WorkbuddyModelEntry> {
+    entries
+        .iter()
+        .find(|entry| entry.vendor == "Custom")
+        .or_else(|| entries.first())
+}
+
+/// Read the same selected entry as the settings panel, keeping its exact URL
+/// and protocol. A connection test must never repair or synchronize profiles.
+pub fn get_workbuddy_test_model() -> Result<Option<WorkbuddyModelEntry>, AppError> {
+    let paths = transaction_paths()?;
+    crate::safe_fs::with_read_only_file_lock(&paths.journal, || {
+        if paths.journal.try_exists()? {
+            return Err(AppError::Other(
+                "WorkBuddy 有未完成的配置更改，请稍后再测".into(),
+            ));
+        }
+        let documents = load_documents(&paths.candidates)?;
+        Ok(default_model(&aggregate_models(&documents)).cloned())
+    })
+}
+
 pub fn get_workbuddy_config() -> Result<WorkbuddyUIConfig, AppError> {
     let (entries, primary_path, config_exists) = read_all_workbuddy_entries()?;
     let (is_installed, app_path) = detect_workbuddy_installation();
@@ -1145,11 +1167,7 @@ pub fn get_workbuddy_config() -> Result<WorkbuddyUIConfig, AppError> {
     let mut max_input_tokens = Some(262144);
     let mut max_output_tokens = Some(32768);
 
-    if let Some(entry) = entries
-        .iter()
-        .find(|e| e.vendor == "Custom")
-        .or_else(|| entries.first())
-    {
+    if let Some(entry) = default_model(&entries) {
         model = entry.id.clone();
         if let Some(k) = &entry.api_key {
             api_key = k.clone();
@@ -1459,18 +1477,6 @@ fn sync_entries(
     }
     let mut result = WorkbuddySyncResult::default();
 
-    if prune {
-        entries.retain(|entry| {
-            let stale = is_owned_entry(entry)
-                && !wanted.contains(&entry.id)
-                && (is_tagged_entry(entry) || entry.api_key.as_deref().unwrap_or("") != api_key);
-            if stale {
-                result.removed.push(entry.id.clone());
-            }
-            !stale
-        });
-    }
-
     for (index, model) in wanted.iter().enumerate() {
         let mut updated = quick_entry(url, api_key, model);
         match entries.iter().position(|entry| &entry.id == model) {
@@ -1492,15 +1498,27 @@ fn sync_entries(
         }
         result.written.push(model.clone());
     }
+    if prune && !result.written.is_empty() {
+        entries.retain(|entry| {
+            let stale = is_owned_entry(entry)
+                && !wanted.contains(&entry.id)
+                && (is_tagged_entry(entry) || entry.api_key.as_deref().unwrap_or("") != api_key);
+            if stale {
+                result.removed.push(entry.id.clone());
+            }
+            !stale
+        });
+    }
     result
 }
 
-/// 一键配置：`payload.model` 是已通过连接检查的默认模型，`extra_models` 是分组里的其余模型。
+/// 一键配置：写入默认模型和其余可用模型。只有取得完整列表时才清掉已退场的模型。
 pub fn sync_workbuddy_models(
     payload: WorkbuddySavePayload,
     extra_models: Vec<String>,
+    prune: bool,
 ) -> Result<WorkbuddySyncResult, AppError> {
-    sync_workbuddy_models_inner(payload, extra_models, true, None)
+    sync_workbuddy_models_inner(payload, extra_models, prune, None)
 }
 
 pub(crate) fn sync_workbuddy_models_at_generation(
@@ -2936,6 +2954,44 @@ mod tests {
     }
 
     #[test]
+    fn testing_reads_the_selected_model_without_syncing_or_recovering_profiles() {
+        let root = tempfile::tempdir().unwrap();
+        in_profile(root.path(), || {
+            assert!(get_workbuddy_test_model().unwrap().is_none());
+            assert_eq!(root.path().read_dir().unwrap().count(), 0);
+            let [primary, compatibility] = profiles(root.path());
+            for path in [&primary, &compatibility] {
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            }
+            let backup = model_backup(&primary);
+            let saved = entry(
+                "chosen",
+                "https://example.test/custom/v1",
+                Some("saved"),
+                false,
+            );
+            let bytes = serde_json::to_vec(&[&saved]).unwrap();
+            std::fs::write(&compatibility, &bytes).unwrap();
+            std::fs::write(&backup, b"[]").unwrap();
+            assert_eq!(get_workbuddy_test_model().unwrap(), Some(saved.clone()));
+            assert!(!primary.exists());
+            let baseline_dir = root.path().join(".ai-helper");
+            assert!(!baseline_dir.exists());
+            std::fs::write(&primary, b"[]").unwrap();
+            assert_eq!(get_workbuddy_test_model().unwrap(), Some(saved));
+            assert_eq!(std::fs::read(&primary).unwrap(), b"[]");
+            assert_eq!(std::fs::read(&compatibility).unwrap(), bytes);
+            assert_eq!(std::fs::read(&backup).unwrap(), b"[]");
+
+            let journal = transaction_paths().unwrap().journal;
+            std::fs::create_dir_all(baseline_dir).unwrap();
+            std::fs::write(&journal, b"pending").unwrap();
+            assert!(get_workbuddy_test_model().is_err());
+            assert_eq!(std::fs::read(journal).unwrap(), b"pending");
+        });
+    }
+
+    #[test]
     fn sync_never_overwrites_the_users_own_same_named_model() {
         let mut entries = vec![entry(
             "deepseek-chat",
@@ -2960,6 +3016,17 @@ mod tests {
             entries[0].extra.get(OWNER_FIELD),
             Some(&serde_json::Value::Bool(true))
         );
+        let before = entries.clone();
+        let result = sync_entries(
+            &mut entries,
+            "https://bob-api.com/v1",
+            "new",
+            &strings(&["deepseek-chat"]),
+            true,
+        );
+        assert_eq!(result.skipped, ["deepseek-chat"]);
+        assert!(result.written.is_empty() && result.removed.is_empty());
+        assert_eq!(entries, before);
     }
 
     #[test]
@@ -3055,12 +3122,17 @@ mod tests {
         fixture(directory.path());
         in_profile(directory.path(), || {
             let result =
-                sync_workbuddy_models(payload("glm-5.3"), strings(&["qwen3-max"])).unwrap();
+                sync_workbuddy_models(payload("glm-5.3"), strings(&["qwen3-max"]), true).unwrap();
             assert_eq!(result.written, ["glm-5.3", "qwen3-max"]);
             for path in profiles(directory.path()) {
                 assert_eq!(ids(&path), ["glm-5.3", "keep", "qwen3-max"]);
             }
-            let result = sync_workbuddy_models(payload("glm-5.3"), Vec::new()).unwrap();
+            let result = sync_workbuddy_models(payload("glm-5.3"), Vec::new(), false).unwrap();
+            assert!(result.removed.is_empty());
+            for path in profiles(directory.path()) {
+                assert_eq!(ids(&path), ["glm-5.3", "keep", "qwen3-max"]);
+            }
+            let result = sync_workbuddy_models(payload("glm-5.3"), Vec::new(), true).unwrap();
             assert_eq!(result.removed, ["qwen3-max"]);
             for path in profiles(directory.path()) {
                 assert_eq!(ids(&path), ["glm-5.3", "keep"]);

@@ -18,6 +18,31 @@
 
 <!-- EDIT-LOG:新条目加在这一行下面 -->
 
+### 2026-12-07 14:23 +07:00 · Codex · 审查首页的保存与测试流程
+
+- **分支**：`feat/home-apply-and-test`，目标 `main`。
+- **改动**：修复批量窗口关闭或账号切换后仍可能写入旧密钥的问题。首页用实际保存的模型、地址和协议测试；WorkBuddy 测试采用只读入口，模型列表获取失败时保留已有模型。批量部分成功时只提示重启已保存的客户端。中英文 README 补充了新旧版本的操作差异。
+- **文件**：首页卡片及单项、批量配置弹窗，`src/lib/` 的测试与模型选择逻辑，Rust 的路径检测、WorkBuddy 配置与只读文件访问，以及前端和 Rust 回归用例。
+- **验证**：本机前端行为测试 105 项通过，TypeScript、工作流检查、渲染器构建、Rust 格式检查和全目标 Clippy 均通过。Rust 库测试 518 项通过，7 项按标记跳过。
+- **遗留**：本轮使用模拟 IPC 和临时配置验证，未用真实账号调用付费模型，未在打包应用中操作 Claude 桌面版。
+
+### 2026-12-05 15:25 · Claude · 配置不再等测试通过；首页卡片加「测试接口」；Claude 桌面版单独一张卡
+
+- **分支**：`feat/home-apply-and-test`（从 `main` 的 `1e10a5fc` 拉出），未提交、未推送。
+- **改动**：
+  - **保存和测试拆开。** 之前一键配置、高级面板保存、「全部配置」都要先发一次真实请求，通过了才写配置。有些模型只接受软件本身发来的请求（服务器回 403「只接受 Claude Code 这类客户端」），在这里永远测不通，配置就写不进去，卡片还会误报「登录失效」。现在 `TerminalTestModal` 多了 `mode`：`apply`（默认，高级面板也走这个）只写配置、不发请求；`test` 只发一次请求、不写任何东西。`apply` 写完后弹窗里有一个可选的「测试接口」按钮，它的结果只显示在弹窗里，失败也不影响已写入的配置。`BatchTerminalModal` 同样只写不测。保存命令本来就不要求测试凭证，所以后端没有改动。
+  - **首页卡片加「测试接口」。** 已配置的卡片多一个链接，用已保存的地址、密钥和模型测一次（不需要当前登录着账号；Claude Code 模型名末尾的 `[1m]` 发请求前去掉）。测试没通过时卡片主按钮保持「打开」不变，只把那句话换成原因，旁边给「重新测试」；有更合适的下一步时主按钮才换成它。
+  - **失败原因分类。** `classifyTestFailure` 多收一个 `detail`（后端只把服务器的错误正文放在「错误详情:」那行日志里，弹窗把它截下来传进去），先识别「只接受自家客户端」这种 403，告诉用户直接在软件里试。其余 401 / 403 的下一步从「重新登录」改成「重新配置」：测试用的是已保存的密钥，重新配置会从账号换上可用的，没登录时它会先引导登录。
+  - **区分命令行版和桌面版。** 首页那张 Claude Code 卡一直是命令行版，「打开」启动的是终端里的 `claude`。现在副标题以「命令行版」开头，按钮写成「在终端里打开 Claude Code」；装了 Claude 桌面版时旁边多一张「Claude App」说明卡，写明它只用官方账号、这里配置的模型对它不生效，只有一个「打开 Claude App」按钮。新增后端命令 `open_claude_desktop`（macOS 上按 Bundle ID 调系统的「打开」，从不结束进程）。这张卡不在 `agents` 里，不计入已配置数量、托盘和「全部配置」。卡片标题很窄，长名字会被截断，所以区分词放在副标题开头和按钮上，没有放进标题。
+- **文件**：`src/components/TerminalTestModal.tsx`、`src/components/workbench/AgentMatrixLobby.tsx`、`AgentCard.tsx`、`BatchTerminalModal.tsx`；`src/lib/testFailure.ts`、`api.ts`、`dshQuickPayload.ts`、`workbuddyQuick.ts`；`src/components/DshPanel.tsx`、`ConfigConfirmStep.tsx`、`AppPathsPanel.tsx`（文案）；`src-tauri/src/app_paths.rs`、`lib.rs`；`scripts/test-frontend-security.mjs`
+- **验证**：类型检查通过；前端行为测试 92 项通过（新增 7 项：保存不发请求、测试不写配置、批量配置不测、首页两种模式、桌面版卡片只会被打开、卡片的测试状态、说明卡）；工作流检查通过；`cargo fmt --check`、clippy（`-D warnings`）通过，Rust 单元测试 517 项通过。在浏览器预览（模拟数据，窗口 1040×680）里点过：测试通过、测试 403 失败、失败后重新配置成功、高级面板保存后再测。**没有**在真实桌面应用里对着真实服务验证，也没有在真实应用里点「打开 Claude App」（只确认了本机能按 Bundle ID 找到它）。
+- **遗留**：
+  - 这台电脑 3000 端口被别的项目占用，浏览器预览用的是 3100。
+  - `website/` 下的教程和 `llms-full.txt` 还写着「先做连通性测试再写入」，没有改。下一个 macOS 版本的发布说明（`docs/releases/`）也还没写。
+  - DeepSeek Harness 面板以前靠保存前的测试拦住「模型不在 Key 当前分组」的情况，现在只剩面板上的黄色提示，不再拦截。
+  - 让 Claude 桌面版本身用上配置的模型（它的第三方推理配置）没有做，需要先调研。
+- **仅本机**：`CLAUDE.md` 里两句关于「先测试再保存」的说明已改成现在的做法；`AGENTS.md` 里同样的那句（"runs a real streaming connection test first"）没有动，Codex 接手时请自己核对。`.claude/launch.json` 加了一个 3100 端口的浏览器预览配置。
+
 ### 2026-12-05 01:34 +07:00 · Codex · 收录同类配置工具调研
 
 - **分支**：`codex/configuration-tool-research`，合并目标和最新状态见 [PR #3](https://github.com/d100000/AI-Helper/pull/3)。
@@ -90,6 +115,7 @@
 
 | 时间 | 谁 | 动作 | 目标 | 提交 | 结果 |
 | --- | --- | --- | --- | --- | --- |
+| 2026-12-05 01:38 +07:00 | Codex | 合并 | [#3](https://github.com/d100000/AI-Helper/pull/3) → `main` | `1e10a5fc` | 调研文档已合并，[主分支 CI](https://github.com/d100000/AI-Helper/actions/runs/47399805567) 已通过 |
 | 2026-12-05 01:36 +07:00 | Codex | 合并 | [#2](https://github.com/d100000/AI-Helper/pull/2) → `main` | `0685328d` | 共享日志和两款工具的交接入口已进入默认分支 |
 | 2026-12-05 01:36 +07:00 | Codex | 合并 | [#1](https://github.com/d100000/AI-Helper/pull/1) → `main` | `808e0780` | Claude 检测修复已进入默认分支；[跨平台 CI](https://github.com/d100000/AI-Helper/actions/runs/47397612029) |
 | 2026-12-05 01:35 +07:00 | Codex | PR | [#3](https://github.com/d100000/AI-Helper/pull/3) | `4c160808` | 六份调研文档已上传，合并结果见 PR |

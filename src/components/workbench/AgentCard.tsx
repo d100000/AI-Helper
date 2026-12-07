@@ -32,6 +32,8 @@ export interface AgentCardItem {
   appExists?: boolean;
   /** 软件当前是否正在运行 */
   running?: boolean;
+  /** 「打开」按钮的文案；默认「打开 软件名」。打开方式容易误会时写明，例如「在终端里打开 …」 */
+  openLabel?: string;
   /** 未安装时主按钮的文案；默认「去官网下载」，走应用内安装引导的软件用「查看安装方法」 */
   installLabel?: string;
   /** 未安装时代替默认说明的一句话（例如：装的是桌面版，而这里配置的是命令行版） */
@@ -40,14 +42,22 @@ export interface AgentCardItem {
   doneHint?: string;
   /** 配置已保存、但还差一步才能用（例如本地连接服务没有就绪） */
   attention?: { text: string; actionLabel: string } | null;
+  /**
+   * 只做说明的卡片：这款软件装在电脑上，但 AI Helper 不能给它配置模型
+   * （例如 Claude 桌面版）。卡片只显示一句说明和一个「打开」按钮，没有配置、测试、恢复
+   */
+  infoOnly?: { badge: string; text: string; openLabel: string };
 }
 
-/** 一次配置任务在卡片内的进度：进行中，或失败后等待用户重试。 */
+/**
+ * 一次任务在卡片内的进度：进行中、失败后等待用户处理，或刚刚成功。
+ * task 为 "test" 表示这是「测试接口」（只发请求、不改配置）；不填是「配置」
+ */
 export type CardPhase =
-  | { kind: "working"; text: string }
-  | { kind: "failed"; text: string; fix?: FailureFix }
-  /** 刚配置成功：卡片保留一段时间结果，免得看起来和配置前一模一样 */
-  | { kind: "done"; text: string };
+  | { kind: "working"; text: string; task?: "test" }
+  | { kind: "failed"; text: string; fix?: FailureFix; task?: "test" }
+  /** 刚成功：卡片保留一段时间结果，免得看起来和操作前一模一样 */
+  | { kind: "done"; text: string; task?: "test" };
 
 /**
  * 脱敏展示 API Key，格式对齐终端日志 sk-...XXXX
@@ -93,9 +103,11 @@ interface AgentCardProps {
   onInstall: (agent: AgentCardItem) => void;
   onRestore: (agent: AgentCardItem) => void;
   onResolveAttention: (agent: AgentCardItem) => void;
-  /** 配置失败后，卡片主按钮给出的那一步（去充值、重新登录、换个模型） */
+  /** 用已保存的配置发一次请求，确认模型能不能用；不改任何配置 */
+  onTest?: (agent: AgentCardItem) => void;
+  /** 配置或测试失败后，卡片主按钮给出的那一步（去充值、重新配置、换个模型） */
   onFixFailure?: (agent: AgentCardItem, fix: FailureFix) => void;
-  /** 查看本次配置的技术日志 */
+  /** 查看本次配置或测试的技术日志 */
   onShowDetails?: (agent: AgentCardItem) => void;
   /** 打开这款软件的高级设置面板 */
   onOpenAdvanced?: (agent: AgentCardItem) => void;
@@ -122,21 +134,63 @@ function describe(
   const amber = "bg-amber-500 shadow-[0_0_8px_rgba(245,158,11,0.5)]";
   const green = "bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.5)]";
 
-  if (phase?.kind === "working") {
+  if (agent.infoOnly) {
     return {
-      badge: "正在配置",
+      badge: agent.infoOnly.badge,
+      badgeDot: grey,
+      sentence: agent.infoOnly.text,
+      tone: "normal",
+      mainLabel: opening ? "正在打开…" : agent.infoOnly.openLabel,
+      mainAction: "open",
+      busy: opening,
+    };
+  }
+  if (phase?.kind === "working") {
+    const testing = phase.task === "test";
+    return {
+      badge: testing ? "正在测试" : "正在配置",
       badgeDot: amber,
       sentence: phase.text,
       tone: "normal",
-      mainLabel: "正在配置…",
+      mainLabel: testing ? "正在测试…" : "正在配置…",
       mainAction: "none",
       busy: true,
     };
   }
+  // 换模型要进这款软件的设置页；没有设置页的软件只给「重试」
+  const failedFix =
+    phase?.kind === "failed" &&
+    phase.fix &&
+    canFix &&
+    (phase.fix !== "change-model" || agent.toolKey)
+      ? phase.fix
+      : null;
+  if (phase?.task === "test") {
+    // 测试接口不能替代安装软件或修复本地连接。保留这两种状态原有的下一步。
+    const base = describe(agent, null, opening, canFix);
+    if (phase.kind === "done") {
+      return {
+        ...base,
+        badge: "测试通过",
+        sentence: agent.attention || agent.appExists === false
+          ? `${phase.text}。${base.sentence}`
+          : phase.text,
+      };
+    }
+    return {
+      ...base,
+      // 四个字以内：徽标再长会把卡片标题挤到被截断
+      badge: "测试失败",
+      badgeDot: amber,
+      sentence: phase.text,
+      tone: "warn",
+      ...(failedFix
+        ? { mainLabel: FAILURE_FIX_LABELS[failedFix], mainAction: "fix" as const, busy: false }
+        : {}),
+    };
+  }
   if (phase?.kind === "failed") {
-    // 换模型要进这款软件的设置页；没有设置页的软件只给「重试」
-    const fix =
-      phase.fix && canFix && (phase.fix !== "change-model" || agent.toolKey) ? phase.fix : null;
+    const fix = failedFix;
     return {
       badge: configured ? "已配置" : "未配置",
       badgeDot: amber,
@@ -186,7 +240,7 @@ function describe(
         ? "正在打开…"
         : agent.running
           ? `重新打开 ${agent.name}`
-          : `打开 ${agent.name}`,
+          : (agent.openLabel ?? `打开 ${agent.name}`),
       mainAction: "open",
       busy: opening,
     };
@@ -215,7 +269,7 @@ function describe(
 }
 
 /**
- * 首页软件卡片：一句状态、一个主按钮、少量次要操作。
+ * 首页软件卡片：一句状态、一个主按钮、少量次要操作（恢复为官方、重新配置、测试接口、高级设置）。
  * 服务地址、密钥、分组、端口等技术细节不在这里出现，统一收在「高级设置」里。
  */
 export const AgentCard: React.FC<AgentCardProps> = ({
@@ -231,6 +285,7 @@ export const AgentCard: React.FC<AgentCardProps> = ({
   onInstall,
   onRestore,
   onResolveAttention,
+  onTest,
   onFixFailure,
   onShowDetails,
   onOpenAdvanced,
@@ -238,8 +293,10 @@ export const AgentCard: React.FC<AgentCardProps> = ({
   const Icon = agent.icon;
   const isPrimary = size === "primary";
   const view = describe(agent, phase, opening, Boolean(onFixFailure));
-  const configured = agent.status === "installed";
+  const configured = agent.status === "installed" && !agent.infoOnly;
   const working = phase?.kind === "working";
+  // 失败的是「测试接口」还是「配置」：决定重试时再做哪一件事
+  const failedTest = phase?.kind === "failed" && phase.task === "test";
 
   const runMain = () => {
     if (view.mainAction === "configure") onConfigure(agent);
@@ -336,7 +393,7 @@ export const AgentCard: React.FC<AgentCardProps> = ({
             {view.mainLabel}
           </TactileButton>
 
-          {view.mainAction === "fix" && (
+          {view.mainAction === "fix" && !failedTest && (
             <button
               type="button"
               className={linkClass}
@@ -361,7 +418,8 @@ export const AgentCard: React.FC<AgentCardProps> = ({
               >
                 {restoring ? "正在恢复…" : "恢复为官方"}
               </button>
-              {phase?.kind !== "failed" && (
+              {/* 主按钮已经是「重新配置」时不再重复这个链接 */}
+              {(phase?.kind !== "failed" || failedTest) && view.mainLabel !== "重新配置" && (
                 <button
                   type="button"
                   className={linkClass}
@@ -371,9 +429,20 @@ export const AgentCard: React.FC<AgentCardProps> = ({
                   重新配置
                 </button>
               )}
+              {onTest && (
+                <button
+                  type="button"
+                  className={linkClass}
+                  disabled={disabled || restoring}
+                  title="用已保存的配置发一次请求，确认模型能不能用。会消耗少量额度，不改动配置"
+                  onClick={() => onTest(agent)}
+                >
+                  {failedTest ? "重新测试" : "测试接口"}
+                </button>
+              )}
             </>
           )}
-          {onOpenAdvanced && agent.toolKey && !working && (
+          {onOpenAdvanced && agent.toolKey && !agent.infoOnly && !working && (
             <button type="button" className={linkClass} onClick={() => onOpenAdvanced(agent)}>
               高级设置
             </button>
@@ -382,7 +451,7 @@ export const AgentCard: React.FC<AgentCardProps> = ({
 
         {isPrimary && agent.status === "unconfigured" && !phase && (
           <p className="text-[11px] leading-4 text-slate-400 dark:text-slate-500">
-            会用你的 Bob API 账号检查一次模型，消耗少量额度。
+            只写入配置，不消耗额度。配好后可以点「测试接口」确认模型能用。
           </p>
         )}
       </div>

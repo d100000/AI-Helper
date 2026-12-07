@@ -2618,7 +2618,7 @@ export function AppPathsPanel() {
         <div className="flex items-center justify-between gap-4">
           <div className="text-[11px] text-slate-500 dark:text-gray-400 font-medium flex items-center gap-1.5">
             <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-            <span>保存后在完成模型连通性测试并应用配置时，系统将使用上述路径进行针对性拉起与环境变量注入</span>
+            <span>保存后在应用配置时，系统将使用上述路径进行针对性拉起与环境变量注入</span>
           </div>
 
           <ButtonToLoaderToSuccess

@@ -27,7 +27,7 @@ English | [简体中文](./README_ZH.md)
   <a href="https://github.com/TF49/AI-Helper/issues">Issues</a>
 </p>
 
-**Bob AI Helper** (shown in the app as "AI Helper") is a free, MIT-licensed desktop app for Windows and macOS that sets the API endpoint, API key and model for your AI coding clients from one place. It detects installed clients, runs a real streaming connection test, writes their local config files once it passes, and launches or restarts the client. Cursor and Accio Work reach third-party models through a built-in local bridge; DeepSeek Harness gets one API key split across Claude, GPT and Chinese-model routes by protocol.
+**Bob AI Helper** (shown in the app as "AI Helper") is a free, MIT-licensed desktop app for Windows and macOS that sets the API endpoint, API key and model for your AI coding clients from one place. It detects installed clients, writes their local settings, tests API connections on request, and launches or restarts the client. Cursor and Accio Work reach third-party models through a built-in local bridge; DeepSeek Harness gets one API key split across Claude, GPT and Chinese-model routes by protocol.
 
 - **Current version:** <!--ver-->v1.0.88<!--/ver--> (<!--date-->2026-11-22<!--/date-->)
 - **Platforms:** Windows 10/11 x64 (requires Microsoft Edge WebView2 Runtime); macOS 11+ on Apple Silicon and Intel
@@ -101,7 +101,7 @@ The PKG installs to `~/Applications` and has no Apple notarization. If Gatekeepe
 1. Install AI Helper using the download or terminal option for your system.
 2. Open AI Helper and let it detect installed clients. If you installed to your home folder, run `open "$HOME/Applications/AI Helper.app"`.
 3. Open a client panel and enter an API base URL, an API key and a model. Or sign in with a Bob API account and use one-click setup.
-4. Run the streaming connection test. Save once it passes; on failure your existing config is left as is.
+4. In builds from this branch, save the settings, then choose **测试接口** on the client card to check the saved endpoint, key and model. Earlier releases run the test during setup.
 5. For Cursor and Accio Work, start the local bridge as the panel prompts. Then launch or restart the client.
 
 ## Key features

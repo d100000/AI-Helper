@@ -506,8 +506,7 @@ pub fn detect_claude_cli_path() -> DetectedPathInfo {
     detect_claude_cli_path_internal(is_running, running_exe)
 }
 
-/// 探测 Claude 桌面版（`Claude.app`）。它不是命令行版 Claude Code：这里只用来告诉
-/// 用户「装的是桌面版」，它不参与进程匹配，也不会被启动、重启或结束。
+/// 为桌面版卡片单独报告安装和运行状态。它可以由用户打开，不参与 CLI 的重启。
 fn claude_desktop_info(running: Option<PathBuf>, installed: Option<PathBuf>) -> DetectedPathInfo {
     let is_running = running.is_some();
     let source = if is_running {
@@ -528,6 +527,34 @@ fn claude_desktop_info(running: Option<PathBuf>, installed: Option<PathBuf>) -> 
         source: source.to_string(),
         is_running,
         extra_info: bundle.map(|_| "Claude 桌面版，不是命令行版 Claude Code".to_string()),
+    }
+}
+
+/// 打开 Claude 桌面版，已经开着时把它调到前台。
+///
+/// 只走系统的「打开」，从不结束它的进程：桌面版不由 AI Helper 配置，首页上的
+/// 这个按钮只是带用户过去，不能因为点了它而丢掉桌面版里正在进行的对话。
+/// 目前只支持 macOS（与探测一致）。
+pub fn open_claude_desktop() -> Result<String, String> {
+    #[cfg(target_os = "macos")]
+    {
+        // 按 Bundle ID 交给 LaunchServices 找，装在哪个目录都能打开，
+        // 也不会误开同名的其他 `Claude.app`。
+        let status = std::process::Command::new("/usr/bin/open")
+            .args(["-b", CLAUDE_DESKTOP_BUNDLE_ID])
+            .status()
+            .map_err(|e| format!("打开 Claude 桌面版失败: {}", e))?;
+        if status.success() {
+            Ok("已打开 Claude 桌面版".to_string())
+        } else {
+            Err(format!(
+                "系统未能打开 Claude 桌面版（{status}），请尝试从应用程序中打开"
+            ))
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Err("当前系统暂不支持从这里打开 Claude 桌面版".to_string())
     }
 }
 
@@ -865,6 +892,21 @@ pub fn detect_chatgpt_client_path_internal(
             source: "path_env".to_string(),
             is_running,
             extra_info: Some("探测自系统 PATH 环境变量".to_string()),
+        };
+    }
+
+    if let Some(path) = load_app_paths()
+        .chatgpt_client_path
+        .as_deref()
+        .and_then(|saved| crate::process_manager::normalize_launch_path("chatgpt", saved))
+    {
+        return DetectedPathInfo {
+            app_type: "chatgpt".to_string(),
+            path,
+            exists: true,
+            source: "user_config".to_string(),
+            is_running,
+            extra_info: Some("来自已保存的安装路径".to_string()),
         };
     }
 
