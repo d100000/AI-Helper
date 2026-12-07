@@ -77,7 +77,7 @@ interface PreviewScenario {
   configured?: string[];
   running?: string[];
   bridgeDown?: boolean;
-  /** 模拟连接测试失败（目前只作用于 WorkBuddy）；填数字时作为返回的 HTTP 状态码，如 402、401、404 */
+  /** 模拟连接测试失败；填数字时作为返回的 HTTP 状态码，如 402、401、404 */
   failTest?: boolean | number;
 }
 
@@ -142,6 +142,8 @@ function previewScenarioResponse(
             },
           }
         : null;
+    case "get_workbuddy_test_model":
+      return { value: configured("workbuddy") ? PREVIEW_WORKBUDDY_MODEL : null };
     case "get_workbuddy_config":
       return configured("workbuddy")
         ? {
@@ -151,7 +153,7 @@ function previewScenarioResponse(
               base_url: "https://bob-api.com/v1",
               api_key: "preview-key",
               model: "glm-5.3",
-              configured_models: [{ id: "glm-5.3", name: "glm-5.3" }],
+              configured_models: [PREVIEW_WORKBUDDY_MODEL],
             },
           }
         : null;
@@ -205,18 +207,12 @@ function previewScenarioResponse(
         }),
       );
       if (cmd === "sync_workbuddy_models") {
-        const p = args as { payload?: { model?: string }; extraModels?: string[] } | undefined;
-        return {
-          value: {
-            written: [p?.payload?.model ?? "glm-5.3", ...(p?.extraModels ?? [])],
-            skipped: [],
-            removed: [],
-          },
-        };
+        return { value: mockWorkbuddySync(args) };
       }
       return { value: undefined };
     }
     case "restart_target_app":
+    case "open_claude_desktop":
       return { value: "预览模式：未真正打开软件" };
     default:
       return null;
@@ -300,6 +296,17 @@ function mockSkillAction(args: Record<string, unknown> | undefined, install: boo
   });
 }
 
+const PREVIEW_WORKBUDDY_MODEL: WorkbuddyModelItem = {
+  id: "glm-5.3", name: "glm-5.3", vendor: "Custom", url: "https://bob-api.com/v1",
+  api: "openai-responses", apiKey: "preview-key",
+};
+
+function mockWorkbuddySync(args?: Record<string, unknown>): WorkbuddySyncResult {
+  const payload = args?.payload as WorkbuddySavePayload;
+  const extra = args?.extraModels as string[] | undefined;
+  return { written: [payload.model, ...(extra ?? [])], skipped: [], removed: [] };
+}
+
 function getMockResponse<T>(cmd: string, _args?: Record<string, unknown>): T {
   const scenario = readPreviewScenario();
   if (scenario) {
@@ -334,6 +341,10 @@ function getMockResponse<T>(cmd: string, _args?: Record<string, unknown>): T {
         api_key: "",
         model: "claude-sonnet-5-5",
       } as unknown as T;
+    case "sync_workbuddy_models":
+      return mockWorkbuddySync(_args) as T;
+    case "get_workbuddy_test_model":
+      return null as T;
     case "get_workbuddy_config":
       return {
         config_exists: true,
@@ -975,6 +986,11 @@ export async function restartTargetApp(
   return invoke<string>("restart_target_app", { appType, customPath });
 }
 
+/** 打开 Claude 桌面版，已开着时调到前台。只打开，从不结束它的进程 */
+export async function openClaudeDesktop(): Promise<string> {
+  return invoke<string>("open_claude_desktop");
+}
+
 export async function getCodexConfig(): Promise<AgentConfig> {
   return invoke<AgentConfig>("get_codex_config");
 }
@@ -1001,6 +1017,10 @@ export async function setClaudeConfig(
 
 export async function getWorkbuddyConfig(): Promise<WorkbuddyUIConfig> {
   return invoke<WorkbuddyUIConfig>("get_workbuddy_config");
+}
+
+export async function getWorkbuddyTestModel(): Promise<WorkbuddyModelItem | null> {
+  return invoke<WorkbuddyModelItem | null>("get_workbuddy_test_model");
 }
 
 export async function setWorkbuddyConfig(
@@ -1040,8 +1060,9 @@ export interface WorkbuddySyncResult {
 export async function syncWorkbuddyModels(
   payload: WorkbuddySavePayload,
   extraModels: string[],
+  prune = true,
 ): Promise<WorkbuddySyncResult> {
-  return invoke<WorkbuddySyncResult>("sync_workbuddy_models", { payload, extraModels });
+  return invoke<WorkbuddySyncResult>("sync_workbuddy_models", { payload, extraModels, prune });
 }
 
 export interface EnvConflict {
@@ -1138,12 +1159,30 @@ export async function checkBobApiNetwork(): Promise<NetworkStatus> {
   return invoke<NetworkStatus>("check_bob_api_network");
 }
 
+async function invokeApiTest(command: string, args: Record<string, unknown>): Promise<ApiTestResult> {
+  const result = await invoke<{
+    success: boolean;
+    message: string;
+    status_code: number | null;
+    latency_ms: number | null;
+    response_preview: string | null;
+  }>(command, args);
+  return {
+    success: result.success,
+    message: result.message,
+    statusCode: result.status_code ?? undefined,
+    latencyMs: result.latency_ms ?? undefined,
+    responsePreview: result.response_preview ?? undefined,
+  };
+}
+
 export async function testCodexConfig(
   url: string,
   apiKey: string,
   model: string,
 ): Promise<ApiTestResult> {
-  return invoke<ApiTestResult>("test_codex_config", {
+  if (!isTauri) return previewTest("Codex");
+  return invokeApiTest("test_codex_config", {
     url,
     apiKey,
     model,
@@ -1155,11 +1194,22 @@ export async function testClaudeConfig(
   apiKey: string,
   model: string,
 ): Promise<ApiTestResult> {
-  return invoke<ApiTestResult>("test_claude_config", {
+  if (!isTauri) return previewTest("Claude");
+  return invokeApiTest("test_claude_config", {
     url,
     apiKey,
     model,
   });
+}
+
+function previewTest(client: string, onEvent?: (event: TestStreamEvent) => void): ApiTestResult {
+  const failure = readPreviewScenario()?.failTest;
+  const success = !failure;
+  const statusCode = success ? 200 : typeof failure === "number" ? failure : 503;
+  const message = success ? "测试连接成功" : "预览模式：模拟模型连不上";
+  onEvent?.({ type: "log", data: { text: `[Web Preview] 模拟发起 ${client} 连接测试...`, level: "info" } });
+  onEvent?.({ type: "finish", data: { success, message, latency_ms: 60, status_code: statusCode } });
+  return { success, message, latencyMs: 60, statusCode };
 }
 
 export async function testCodexStream(
@@ -1169,12 +1219,10 @@ export async function testCodexStream(
   onEvent: (event: TestStreamEvent) => void,
 ): Promise<ApiTestResult> {
   if (!isTauri) {
-    onEvent({ type: "log", data: { text: "[Web Preview] 模拟发起 Codex 连接测试...", level: "info" } });
-    onEvent({ type: "finish", data: { success: true, message: "测试连接成功", latency_ms: 60, status_code: 200 } });
-    return { success: true, message: "测试连接成功", latencyMs: 60, statusCode: 200 };
+    return previewTest("Codex", onEvent);
   }
   const channel = new Channel<TestStreamEvent>(onEvent);
-  return invoke<ApiTestResult>("test_codex_stream", {
+  return invokeApiTest("test_codex_stream", {
     url,
     apiKey,
     model,
@@ -1189,12 +1237,10 @@ export async function testClaudeStream(
   onEvent: (event: TestStreamEvent) => void,
 ): Promise<ApiTestResult> {
   if (!isTauri) {
-    onEvent({ type: "log", data: { text: "[Web Preview] 模拟发起 Claude 连接测试...", level: "info" } });
-    onEvent({ type: "finish", data: { success: true, message: "测试连接成功", latency_ms: 60, status_code: 200 } });
-    return { success: true, message: "测试连接成功", latencyMs: 60, statusCode: 200 };
+    return previewTest("Claude", onEvent);
   }
   const channel = new Channel<TestStreamEvent>(onEvent);
-  return invoke<ApiTestResult>("test_claude_stream", {
+  return invokeApiTest("test_claude_stream", {
     url,
     apiKey,
     model,
@@ -1209,19 +1255,10 @@ export async function testWorkbuddyStream(
   onEvent: (event: TestStreamEvent) => void,
 ): Promise<ApiTestResult> {
   if (!isTauri) {
-    onEvent({ type: "log", data: { text: "[Web Preview] 模拟发起 WorkBuddy 连接测试...", level: "info" } });
-    const failTest = readPreviewScenario()?.failTest;
-    if (failTest) {
-      const message = "预览模式：模拟模型连不上";
-      const statusCode = typeof failTest === "number" ? failTest : 503;
-      onEvent({ type: "finish", data: { success: false, message, latency_ms: 60, status_code: statusCode } });
-      return { success: false, message, latencyMs: 60, statusCode };
-    }
-    onEvent({ type: "finish", data: { success: true, message: "测试连接成功", latency_ms: 60, status_code: 200 } });
-    return { success: true, message: "测试连接成功", latencyMs: 60, statusCode: 200 };
+    return previewTest("WorkBuddy", onEvent);
   }
   const channel = new Channel<TestStreamEvent>(onEvent);
-  return invoke<ApiTestResult>("test_workbuddy_stream", {
+  return invokeApiTest("test_workbuddy_stream", {
     url,
     apiKey,
     model,
@@ -1256,12 +1293,10 @@ export async function testAccioStream(
   onEvent: (event: TestStreamEvent) => void,
 ): Promise<ApiTestResult> {
   if (!isTauri) {
-    onEvent({ type: "log", data: { text: "[Web Preview] 模拟发起 Accio Work 连接测试...", level: "info" } });
-    onEvent({ type: "finish", data: { success: true, message: "测试连接成功", latency_ms: 60, status_code: 200 } });
-    return { success: true, message: "测试连接成功", latencyMs: 60, statusCode: 200 };
+    return previewTest("Accio Work", onEvent);
   }
   const channel = new Channel<TestStreamEvent>(onEvent);
-  return invoke<ApiTestResult>("test_accio_stream", {
+  return invokeApiTest("test_accio_stream", {
     url,
     apiKey,
     model,
@@ -1276,12 +1311,10 @@ export async function testCursorStream(
   onEvent: (event: TestStreamEvent) => void,
 ): Promise<ApiTestResult> {
   if (!isTauri) {
-    onEvent({ type: "log", data: { text: "[Web Preview] 模拟发起 Cursor 连接测试...", level: "info" } });
-    onEvent({ type: "finish", data: { success: true, message: "测试连接成功", latency_ms: 60, status_code: 200 } });
-    return { success: true, message: "测试连接成功", latencyMs: 60, statusCode: 200 };
+    return previewTest("Cursor", onEvent);
   }
   const channel = new Channel<TestStreamEvent>(onEvent);
-  return invoke<ApiTestResult>("test_cursor_stream", {
+  return invokeApiTest("test_cursor_stream", {
     url,
     apiKey,
     model,

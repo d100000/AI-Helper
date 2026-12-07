@@ -24,11 +24,6 @@ import {
   setAccioConfig,
   setCursorConfig,
   setDshConfig,
-  testCodexStream,
-  testClaudeStream,
-  testWorkbuddyStream,
-  testAccioStream,
-  testCursorStream,
   startAccioBridge,
   startCursorBridge,
   patchCursorClient,
@@ -38,11 +33,9 @@ import {
   getAccioConfig,
 } from "../../lib/api";
 import type {
-  TestStreamEvent,
   TokenItem,
   CursorConfig,
   AccioConfig,
-  DshSavePayload,
 } from "../../types";
 import { maskApiKey } from "./AgentCard";
 import {
@@ -53,7 +46,6 @@ import {
 } from "../../lib/workbuddyQuick";
 import {
   buildDshQuickPayload,
-  runDshConnectivityTests,
   dshBindingToolId,
   DSH_QUICK_GROUP,
   DSH_QUICK_MODEL,
@@ -121,11 +113,10 @@ export function BatchTerminalModal({
   onSuccess,
   isSessionCurrent = () => true,
 }: BatchTerminalModalProps) {
-  const [status, setStatus] = useState<"running" | "success" | "error">(
+  const [status, setStatus] = useState<"running" | "success" | "partial" | "error">(
     "running",
   );
   const [logs, setLogs] = useState<LogEntry[]>([]);
-  const [streamingText, setStreamingText] = useState("");
   const [copied, setCopied] = useState(false);
   const [countdown, setCountdown] = useState<number | null>(null);
   const [currentTarget, setCurrentTarget] = useState<BatchApplyTarget | null>(
@@ -155,17 +146,11 @@ export function BatchTerminalModal({
 
   const terminalRef = useRef<HTMLDivElement | null>(null);
   const countdownTimerRef = useRef<number | null>(null);
-  const hasStartedRef = useRef(false);
-  const openRef = useRef(open);
   const onCloseRef = useRef(onClose);
 
   useEffect(() => {
     onCloseRef.current = onClose;
   });
-
-  useEffect(() => {
-    openRef.current = open;
-  }, [open]);
 
   const getNowTime = () => {
     const now = new Date();
@@ -192,7 +177,7 @@ export function BatchTerminalModal({
     if (terminalRef.current) {
       terminalRef.current.scrollTop = terminalRef.current.scrollHeight;
     }
-  }, [logs, streamingText]);
+  }, [logs]);
 
   // 倒计时自动关闭逻辑
   useEffect(() => {
@@ -253,8 +238,7 @@ export function BatchTerminalModal({
     }
   };
 
-  const runBatchTestAndDeploy = async () => {
-    hasStartedRef.current = true;
+  const applyBatch = async (isCurrent: () => boolean) => {
     if (countdownTimerRef.current) {
       clearTimeout(countdownTimerRef.current);
       countdownTimerRef.current = null;
@@ -262,38 +246,27 @@ export function BatchTerminalModal({
     setCountdown(null);
     setStatus("running");
     setLogs([]);
-    setStreamingText("");
     setCurrentTarget(null);
     setProgressIndex(0);
 
-    addLog("🚀 开始依次配置所选软件，每个软件先检查模型能不能用，再保存设置...", "info");
+    addLog("🚀 开始依次配置所选软件（直接保存设置，不发送测试请求）...", "info");
     addLog(
       `📋 待配置客户端共 ${targets.length} 席: ${targets.map((t) => TARGET_DISPLAY_NAMES[t]).join("、")}`,
       "dim",
     );
     addLog("----------------------------------------------------------------", "dim");
 
-    let successCount = 0;
+    const savedTargets: BatchApplyTarget[] = [];
     let failCount = 0;
 
     for (let i = 0; i < targets.length; i++) {
-      if (!openRef.current || !isSessionCurrent()) return;
+      if (!isCurrent()) return;
       const target = targets[i];
       const targetName = TARGET_DISPLAY_NAMES[target];
-      let model = TARGET_MODELS[target];
-      // WorkBuddy：检查通过后一并写入的其余模型（分组下的全部对话模型）
-      let workbuddyExtraModels: string[] = [];
+      const model = TARGET_MODELS[target];
       const group = TARGET_GROUPS[target];
-      let defaultUrl =
+      const defaultUrl =
         target === "workbuddy" ? "https://bob-api.com/v1" : "https://bob-api.com/";
-
-      if (target === "cursor") {
-        const cur = await getCursorConfig().catch(() => null);
-        if (cur?.base_url?.trim()) defaultUrl = cur.base_url.trim();
-      } else if (target === "acciowork") {
-        const acc = await getAccioConfig().catch(() => null);
-        if (acc?.base_url?.trim()) defaultUrl = acc.base_url.trim();
-      }
 
       setCurrentTarget(target);
       setProgressIndex(i + 1);
@@ -304,12 +277,13 @@ export function BatchTerminalModal({
       try {
         resolved = await onResolveKey(target);
       } catch (err) {
+        if (!isCurrent()) return;
         addLog(`❌ 没能拿到密钥: ${err}`, "error");
         failCount++;
         continue;
       }
 
-      if (!openRef.current || !isSessionCurrent()) return;
+      if (!isCurrent()) return;
 
       if (!resolved || !resolved.key) {
         addLog(`❌ 没能为 ${targetName} 准备密钥（分组「${group}」）`, "error");
@@ -319,240 +293,154 @@ export function BatchTerminalModal({
 
       addLog(`✓ 密钥已就绪: ${maskApiKey(resolved.key)}`, "dim");
 
-      let dshPayload: DshSavePayload | undefined;
-      if (target === "dsh") {
-        const built = await buildDshQuickPayload(resolved.key, model);
-        dshPayload = built.payload;
-        defaultUrl = built.url;
-        if (!openRef.current || !isSessionCurrent()) return;
-        if (built.defaultModel) model = built.defaultModel;
-        if (built.fetchedCount !== null) {
-          addLog(
-            `✓ 已从中转站拉取该 Key 可用的 ${built.fetchedCount} 个对话模型，将全部写入（按协议自动分配到 aihelper-* 路由）`,
-            "dim",
-          );
-        } else {
-          addLog(
-            `⚠️ 拉取该 Key 可用模型失败，沿用已有 ${built.payload.models.length} 个模型: ${built.fetchError}`,
-            "warn",
-          );
-        }
-        if (built.keptDefault) {
-          addLog(
-            `💡 保留当前默认模型 ${built.keptDefault}；官方路由与其它 Key 已接入的路由不做改动`,
-            "dim",
-          );
-        }
-      }
-      addLog(`目标协议端点: ${defaultUrl} | 指定模型: ${model}`, "dim");
-      addLog(`正在检查模型能不能用...`, "info");
-
-      let testSuccess = false;
-      const handleEvent = (event: TestStreamEvent) => {
-        if (!openRef.current) return;
-        if (event.type === "log") {
-          addLog(event.data.text, event.data.level);
-        } else if (event.type === "chunk") {
-          setStreamingText((prev) => prev + event.data.delta);
-        } else if (event.type === "finish") {
-          testSuccess = event.data.success;
-        }
-      };
-
       try {
-        setStreamingText("");
-        let testResult;
-        if (target === "claude") {
-          testResult = await testClaudeStream(
-            defaultUrl,
-            resolved.key.trim(),
-            model.trim(),
-            handleEvent,
+        if (target === "dsh") {
+          const built = await buildDshQuickPayload(resolved.key, model, isCurrent);
+          const dshPayload = built.payload;
+          if (!isCurrent()) return;
+          if (built.fetchedCount !== null) {
+            addLog(
+              `✓ 已从中转站拉取该 Key 可用的 ${built.fetchedCount} 个对话模型，将全部写入（按协议自动分配到 aihelper-* 路由）`,
+              "dim",
+            );
+          } else {
+            addLog(
+              `⚠️ 拉取该 Key 可用模型失败，沿用已有 ${built.payload.models.length} 个模型: ${built.fetchError}`,
+              "warn",
+            );
+          }
+          if (built.keptDefault) {
+            addLog(
+              `💡 保留当前默认模型 ${built.keptDefault}；官方路由与其它 Key 已接入的路由不做改动`,
+              "dim",
+            );
+          }
+          const saved = await setDshConfig(dshPayload);
+          addLog(
+            `✓ ~/.dsh/profiles/${saved.profile}/cordis.patch.yml 已写入 ${dshPayload.models.length} 个模型${dshPayload.default_model ? ` (默认模型 ${dshPayload.default_model})` : ""}`,
+            "success",
           );
+        } else if (target === "claude") {
+          await setClaudeConfig(defaultUrl, resolved.key.trim(), model.trim());
+          addLog(`✓ Claude Code 设置已保存`, "success");
         } else if (target === "chatgpt") {
-          testResult = await testCodexStream(
-            defaultUrl,
-            resolved.key.trim(),
-            model.trim(),
-            handleEvent,
-          );
-        } else if (target === "dsh" && dshPayload) {
-          // DeepSeek Harness 按模型协议分别测试各条 aihelper-* 路由
-          testResult = await runDshConnectivityTests(
-            dshPayload,
-            handleEvent,
-            (text, level) => addLog(text, level),
-            () => openRef.current && isSessionCurrent(),
-          );
+          await setCodexConfig(defaultUrl, resolved.key.trim(), model.trim());
+          addLog(`✓ ChatGPT / Codex 设置已保存`, "success");
         } else if (target === "workbuddy") {
           const quick = await resolveWorkbuddyQuickModels(defaultUrl, resolved.key, model);
-          model = quick.defaultModel;
-          workbuddyExtraModels = quick.extraModels;
+          if (!isCurrent()) return;
           if (quick.fetchError) {
-            addLog(`⚠ 没能获取模型列表，只配置 ${model}：${quick.fetchError}`, "warn");
+            addLog(`⚠ 没能获取模型列表，只更新 ${quick.defaultModel}：${quick.fetchError}`, "warn");
           } else {
-            addLog(`共有 ${workbuddyExtraModels.length + 1} 个可用模型，将全部添加`, "info");
+            addLog(`共有 ${quick.extraModels.length + 1} 个可用模型，将全部添加`, "info");
           }
-          testResult = await testWorkbuddyStream(
-            defaultUrl,
-            resolved.key.trim(),
-            model.trim(),
-            handleEvent,
-          );
+          const payload = workbuddyQuickPayload(defaultUrl, resolved.key, quick.defaultModel);
+          const result = await syncWorkbuddyQuickModels(payload, quick.extraModels, !quick.fetchError);
+          addLog(`✓ WorkBuddy ${describeWorkbuddySync(result)}`, "success");
+          if (result.skipped.length > 0) {
+            addLog(`  没有改动你自己配置的：${result.skipped.join("、")}`, "dim");
+          }
         } else if (target === "acciowork") {
-          testResult = await testAccioStream(
-            defaultUrl,
-            resolved.key.trim(),
-            model.trim(),
-            handleEvent,
-          );
-        } else {
-          testResult = await testCursorStream(
-            defaultUrl,
-            resolved.key.trim(),
-            model.trim(),
-            handleEvent,
-          );
+          const accCfg = await getAccioConfig();
+          if (!isCurrent()) return;
+          const payload: AccioConfig = {
+            base_url: accCfg?.base_url?.trim() || defaultUrl,
+            api_key: resolved.key.trim(),
+            model: model.trim(),
+            bridge_port: accCfg?.bridge_port || 8787,
+            official_gateway:
+              accCfg?.official_gateway || "https://phoenix-gw.alibaba.com",
+            fallback_official: accCfg?.fallback_official ?? false,
+            prevent_official_leak: accCfg?.prevent_official_leak ?? true,
+          };
+          await setAccioConfig(payload);
+          // 写入期间账号或会话可能已切换；过期会话不再启动 Bridge
+          if (!isCurrent()) return;
+          try {
+            const port = await startAccioBridge(payload.bridge_port);
+            addLog(`✓ Accio Work 本地中继已启动 (端口: ${port})`, "success");
+          } catch (bErr) {
+            addLog(`⚠️ Accio Work 的本地连接服务没有启动: ${bErr}`, "warn");
+          }
+        } else if (target === "cursor") {
+          const curCfg = await getCursorConfig();
+          if (!isCurrent()) return;
+          const payload: CursorConfig = {
+            base_url: curCfg?.base_url?.trim() || defaultUrl,
+            api_key: resolved.key.trim(),
+            model: model.trim(),
+            bridge_port: curCfg?.bridge_port || 8969,
+            auto_start_bridge: true,
+            cursor_path: curCfg?.cursor_path || null,
+          };
+          await setCursorConfig(payload);
+          // 写入期间账号或会话可能已切换；过期会话不再启动 Bridge
+          if (!isCurrent()) return;
+          try {
+            const port = await startCursorBridge(payload.bridge_port);
+            if (!isCurrent()) return;
+            addLog(`✓ Cursor 的本地连接服务已启动`, "success");
+            await patchCursorClient(payload.cursor_path || undefined, port);
+            addLog(`✓ Cursor 客户端已自动接入 AI Helper 补丁`, "success");
+          } catch (bErr) {
+            addLog(`⚠️ Cursor 的连接还没有就绪: ${bErr}`, "warn");
+          }
         }
 
-        testSuccess = testResult.success;
-      } catch (err) {
-        addLog(`❌ 检查时出错: ${err}`, "error");
-        testSuccess = false;
-      }
+        if (!isCurrent()) return;
 
-      setStreamingText("");
-
-      if (!openRef.current || !isSessionCurrent()) return;
-
-      if (testSuccess) {
-        if (!isSessionCurrent()) return;
-        addLog(`✓ ${targetName} 的模型可以正常使用，正在保存设置...`, "success");
-
-        try {
-          if (target === "claude") {
-            await setClaudeConfig(defaultUrl, resolved.key.trim(), model.trim());
-            addLog(`✓ Claude Code 设置已保存`, "success");
-          } else if (target === "chatgpt") {
-            await setCodexConfig(defaultUrl, resolved.key.trim(), model.trim());
-            addLog(`✓ ChatGPT / Codex 设置已保存`, "success");
-          } else if (target === "workbuddy") {
-            const payload = workbuddyQuickPayload(defaultUrl, resolved.key, model);
-            const result = await syncWorkbuddyQuickModels(payload, workbuddyExtraModels);
-            addLog(`✓ WorkBuddy ${describeWorkbuddySync(result)}`, "success");
-            if (result.skipped.length > 0) {
-              addLog(`  没有改动你自己配置的：${result.skipped.join("、")}`, "dim");
-            }
-          } else if (target === "acciowork") {
-            const accCfg = await getAccioConfig().catch(() => null);
-            const payload: AccioConfig = {
-              base_url: accCfg?.base_url?.trim() || defaultUrl,
-              api_key: resolved.key.trim(),
-              model: model.trim(),
-              bridge_port: accCfg?.bridge_port || 8787,
-              official_gateway:
-                accCfg?.official_gateway || "https://phoenix-gw.alibaba.com",
-              fallback_official: accCfg?.fallback_official ?? false,
-              prevent_official_leak: accCfg?.prevent_official_leak ?? true,
-            };
-            await setAccioConfig(payload);
-            // 写入期间账号或会话可能已切换；过期会话不再启动 Bridge
-            if (!isSessionCurrent()) return;
-            try {
-              const port = await startAccioBridge(payload.bridge_port);
-              addLog(`✓ Accio Work 本地中继已启动 (端口: ${port})`, "success");
-            } catch (bErr) {
-              addLog(`⚠️ Accio Work 的本地连接服务没有启动: ${bErr}`, "warn");
-            }
-          } else if (target === "dsh") {
-            if (!dshPayload) throw new Error("缺少 DeepSeek Harness 配置载荷");
-            const saved = await setDshConfig(dshPayload);
-            addLog(
-              `✓ ~/.dsh/profiles/${saved.profile}/cordis.patch.yml 已写入 ${dshPayload.models.length} 个模型${dshPayload.default_model ? ` (默认模型 ${dshPayload.default_model})` : ""}`,
-              "success",
-            );
-          } else if (target === "cursor") {
-            const curCfg = await getCursorConfig().catch(() => null);
-            const payload: CursorConfig = {
-              base_url: curCfg?.base_url?.trim() || defaultUrl,
-              api_key: resolved.key.trim(),
-              model: model.trim(),
-              bridge_port: curCfg?.bridge_port || 8969,
-              auto_start_bridge: true,
-              cursor_path: curCfg?.cursor_path || null,
-            };
-            await setCursorConfig(payload);
-            // 写入期间账号或会话可能已切换；过期会话不再启动 Bridge
-            if (!isSessionCurrent()) return;
-            try {
-              const port = await startCursorBridge(payload.bridge_port);
-              addLog(`✓ Cursor 的本地连接服务已启动`, "success");
-              await patchCursorClient(payload.cursor_path || undefined, port);
-              addLog(`✓ Cursor 客户端已自动接入 AI Helper 补丁`, "success");
-            } catch (bErr) {
-              addLog(`⚠️ Cursor 的连接还没有就绪: ${bErr}`, "warn");
-            }
-          }
-
-          if (!isSessionCurrent()) return;
-
-          // 记录本地绑定
-          if (resolved.token) {
-            const bound = JSON.stringify({
-              id: resolved.token.id,
-              name: resolved.token.name,
-              group: resolved.token.group ?? undefined,
-            });
-            try {
-              localStorage.setItem(`bound_token_${dshBindingToolId(target)}`, bound);
-            } catch {}
-          }
-
-          successCount++;
-          addLog(`✓ ${targetName} 配置落盘与部署圆满成功！`, "success");
-        } catch (saveErr) {
-          addLog(`❌ 保存 ${targetName} 配置失败: ${saveErr}`, "error");
-          failCount++;
+        // 记录本地绑定
+        if (resolved.token) {
+          const bound = JSON.stringify({
+            id: resolved.token.id,
+            name: resolved.token.name,
+            group: resolved.token.group ?? undefined,
+          });
+          try {
+            localStorage.setItem(`bound_token_${dshBindingToolId(target)}`, bound);
+          } catch {}
         }
-      } else {
-        addLog(`✗ ${targetName} 的模型暂时连不上，原来的设置没有变`, "error");
+
+        savedTargets.push(target);
+        addLog(`✓ ${targetName} 配置已写入。想确认模型能不能用，可在首页卡片上点「测试接口」`, "success");
+      } catch (saveErr) {
+        if (!isCurrent()) return;
+        addLog(`❌ 保存 ${targetName} 配置失败: ${saveErr}`, "error");
         failCount++;
       }
     }
 
-    if (!openRef.current) return;
+    if (!isCurrent()) return;
 
     addLog("\n----------------------------------------------------------------", "dim");
+    const successCount = savedTargets.length;
     if (failCount === 0) {
       addLog(`🎉 ${successCount} 个软件全部配置好了`, "success");
       setStatus("success");
-      toast.success(`已为全部 ${successCount} 个 Agent 完成一键配置与连通性测试`);
+      toast.success(`已为全部 ${successCount} 个 Agent 完成一键配置`);
     } else if (successCount > 0) {
       addLog(
         `⚠️ 批量配置完成：成功 ${successCount} 席，失败 ${failCount} 席`,
         "warn",
       );
-      setStatus("success");
+      setStatus("partial");
       toast.warning(`部分 Agent 配置完成 (${successCount}/${targets.length})`);
     } else {
-      addLog(`❌ 所有软件都没配置成功，请检查网络后重试`, "error");
+      addLog(`❌ 所有软件都没配置成功，请查看上面的错误信息`, "error");
       setStatus("error");
       toast.error("所有 Agent 配置写入均未成功");
+      return;
     }
 
-    // 探测正在运行的客户端进程
+    // 只为本轮成功保存的客户端提供重启。
+    const isRunning = (app: keyof typeof runningApps) =>
+      savedTargets.includes(app === "codex" ? "chatgpt" : app) && checkAppProcessStatus(app).catch(() => false);
     try {
       const [cRun, xRun, gRun, curRun, wbRun, aRun, dRun] = await Promise.all([
-        checkAppProcessStatus("claude").catch(() => false),
-        checkAppProcessStatus("codex").catch(() => false),
-        checkAppProcessStatus("chatgpt").catch(() => false),
-        checkAppProcessStatus("cursor").catch(() => false),
-        checkAppProcessStatus("workbuddy").catch(() => false),
-        checkAppProcessStatus("acciowork").catch(() => false),
-        targets.includes("dsh")
-          ? checkAppProcessStatus("dsh").catch(() => false)
-          : Promise.resolve(false),
+        isRunning("claude"), isRunning("codex"), isRunning("chatgpt"), isRunning("cursor"),
+        isRunning("workbuddy"), isRunning("acciowork"), isRunning("dsh"),
       ]);
+      if (!isCurrent()) return;
       setRunningApps({
         claude: cRun,
         codex: xRun,
@@ -564,33 +452,35 @@ export function BatchTerminalModal({
       });
 
       const anyRun = cRun || xRun || gRun || curRun || wbRun || aRun || dRun;
-      if (!anyRun) {
+      if (!anyRun && failCount === 0) {
         setCountdown(8);
       }
     } catch {
-      setCountdown(8);
+      if (!isCurrent()) return;
+      if (failCount === 0) setCountdown(8);
     }
 
     // 触发全局 token 同步事件并通知父组件
     window.dispatchEvent(
       new CustomEvent("ai_helper_sync_all_tokens", {
-        detail: { toolIds: targets.map(dshBindingToolId) },
+        detail: { toolIds: savedTargets.map(dshBindingToolId) },
       }),
     );
-    if (isSessionCurrent()) onSuccess?.();
+    onSuccess?.();
   };
 
   useEffect(() => {
     if (open) {
-      if (!hasStartedRef.current) {
-        hasStartedRef.current = true;
-        void runBatchTestAndDeploy();
-      }
+      let active = true;
+      const isCurrent = () => active && isSessionCurrent();
+      // StrictMode 会先清理再运行此 effect，只有仍显示的这一轮可以取密钥。
+      void Promise.resolve().then(() => {
+        if (isCurrent()) return applyBatch(isCurrent);
+      });
+      return () => { active = false; };
     } else {
-      hasStartedRef.current = false;
       setCountdown(null);
       setLogs([]);
-      setStreamingText("");
       setCurrentTarget(null);
       setProgressIndex(0);
       if (countdownTimerRef.current) {
@@ -608,7 +498,7 @@ export function BatchTerminalModal({
         .join("\n");
       await navigator.clipboard.writeText(fullText);
       setCopied(true);
-      toast.success("已复制完整矩阵终端测试日志");
+      toast.success("已复制批量配置日志");
       setTimeout(() => setCopied(false), 2000);
     } catch {
       toast.error("复制失败");
@@ -641,7 +531,7 @@ export function BatchTerminalModal({
             <div className="flex items-center gap-2 text-xs font-mono text-slate-300">
               <Terminal size={14} className="text-purple-400" />
               <span className="font-semibold text-slate-200">
-                Agent 矩阵批量连通性测试与配置终端
+                Agent 矩阵批量配置终端
               </span>
             </div>
           </div>
@@ -720,30 +610,15 @@ export function BatchTerminalModal({
               );
             })}
 
-            {/* 流式增量内容预览 */}
-            {streamingText && (
-              <div className="flex items-start gap-2.5 break-all text-[#3fb950] bg-emerald-950/20 p-2 rounded border border-emerald-900/40 my-1">
-                <span className="text-[#484f58] select-none text-[11px] shrink-0 pt-0.5">
-                  [{getNowTime()}]
-                </span>
-                <div className="whitespace-pre-wrap flex-1">
-                  <span>{streamingText}</span>
-                  {status === "running" && (
-                    <span className="inline-block w-2 h-3.5 ml-1 bg-emerald-400 animate-pulse align-middle" />
-                  )}
-                </div>
-              </div>
-            )}
-
             {/* 运行中终端光标 */}
-            {status === "running" && !streamingText && (
+            {status === "running" && (
               <div className="flex items-center gap-2 pt-1 text-[#8b949e]">
                 <span className="text-[#484f58] text-[11px]">
                   [{getNowTime()}]
                 </span>
                 <span className="text-yellow-400">
                   {currentTarget
-                    ? `正在与 ${TARGET_DISPLAY_NAMES[currentTarget]} 服务节点握手探测通信`
+                    ? `正在写入 ${TARGET_DISPLAY_NAMES[currentTarget]} 的配置`
                     : "正在初始化批量部署流程"}
                 </span>
                 <span className="inline-block w-2 h-3.5 bg-yellow-400 animate-pulse align-middle" />
@@ -752,8 +627,8 @@ export function BatchTerminalModal({
           </div>
         </div>
 
-        {/* ── 底部客户端重启面板 (测试通过后展示) ── */}
-        {status === "success" && hasAnyRunning && (
+        {/* ── 底部客户端重启面板 (配置写入后展示) ── */}
+        {(status === "success" || status === "partial") && hasAnyRunning && (
           <div className="bg-[#161b22] border-t border-[#30363d] px-5 py-3 flex flex-col gap-2 flex-shrink-0">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2 text-xs font-semibold text-slate-200">
@@ -852,15 +727,15 @@ export function BatchTerminalModal({
                 <Loader2 size={13} className="text-blue-400 animate-spin" />
                 <span className="text-slate-300">
                   {currentTarget
-                    ? `正在为 ${TARGET_DISPLAY_NAMES[currentTarget]} 发送探测请求并验证网络握手...`
-                    : "正在执行矩阵部署与连通性验证..."}
+                    ? `正在为 ${TARGET_DISPLAY_NAMES[currentTarget]} 保存设置…`
+                    : "正在依次写入各软件的配置..."}
                 </span>
               </>
             ) : status === "success" ? (
               <>
                 <CheckCircle2 size={14} className="text-emerald-400" />
                 <span className="text-emerald-300 font-medium">
-                  矩阵连通性测试与配置部署完成！
+                  矩阵配置部署完成！
                 </span>
                 {countdown !== null && (
                   <span className="text-[11px] text-slate-400 font-mono">
@@ -872,7 +747,7 @@ export function BatchTerminalModal({
               <>
                 <XCircle size={14} className="text-rose-400" />
                 <span className="text-rose-300 font-medium">
-                  部分连通性测试未通过，请检查报错日志
+                  {status === "partial" ? "部分软件已保存，请查看其余软件的错误信息" : "配置失败，请查看错误信息"}
                 </span>
               </>
             )}

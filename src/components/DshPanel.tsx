@@ -1194,7 +1194,7 @@ export function DshPanel() {
                         <div className="flex items-start gap-2">
                           <AlertTriangle size={13} className="mt-0.5 flex-shrink-0" />
                           <span>
-                            以下模型不在此 Key 当前分组中，保存前的连通性测试会因此不通过：{" "}
+                            以下模型不在此 Key 当前分组中，保存后在 DeepSeek Harness 里会用不了：{" "}
                             <code className="font-mono">{selectedUnavailable.join("、")}</code>
                             。请回到「选择模型」取消勾选，或先在 bob-api 网页把 Key 切回包含它们的分组。
                           </span>
@@ -1302,7 +1302,7 @@ export function DshPanel() {
                   className="flex items-center justify-center gap-1.5 px-6 py-2 min-w-[190px] rounded-xl text-xs font-semibold bg-black hover:bg-neutral-800 text-white dark:bg-white dark:hover:bg-neutral-200 dark:text-black transition-colors shadow-xs cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <Save size={14} />
-                  <span>测试并保存到 DeepSeek Harness</span>
+                  <span>保存到 DeepSeek Harness</span>
                 </button>
               )}
             </div>

@@ -30,9 +30,9 @@ export function workbuddyQuickPayload(
 }
 
 export interface WorkbuddyQuickModels {
-  /** 先做连接检查、并作为默认项写入的模型 */
+  /** 作为默认项写入的模型 */
   defaultModel: string;
-  /** 检查通过后一并写入的其余模型 */
+  /** 和默认模型一并写入的其余模型 */
   extraModels: string[];
   /** 模型列表没拉到时的原因（此时只配置默认模型） */
   fetchError: string | null;
@@ -67,19 +67,21 @@ export async function resolveWorkbuddyQuickModels(
 }
 
 /**
- * 默认模型已通过检查后，一次写入默认模型和分组里的其余模型：
+ * 一次写入默认模型和分组里的其余模型：
  * 不覆盖用户自己配的同名模型，并清掉上次写入、这次分组里已经没有的模型。
  */
 export async function syncWorkbuddyQuickModels(
   base: WorkbuddySavePayload,
   extraModels: string[],
+  prune = true,
 ): Promise<WorkbuddySyncResult> {
-  const result = await syncWorkbuddyModels(base, extraModels);
-  return {
-    written: result?.written ?? [base.model, ...extraModels],
-    skipped: result?.skipped ?? [],
-    removed: result?.removed ?? [],
-  };
+  const result = await syncWorkbuddyModels(base, extraModels, prune);
+  if (!result?.written.length) {
+    throw new Error(result?.skipped.length
+      ? "同名模型已由你自行配置，未写入这次选择的密钥"
+      : "没有收到 WorkBuddy 模型已写入的确认，请重新读取配置");
+  }
+  return result;
 }
 
 /** 给用户看的一句话结果，例如「共添加 12 个模型，保留了你自己配置的 1 个同名模型」 */

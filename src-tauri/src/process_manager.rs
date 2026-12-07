@@ -15,7 +15,7 @@ use std::os::windows::process::CommandExt;
 /// 将用户输入、历史配置或自动探测结果规整为可真正启动的路径。
 /// Windows 上目录本身不能传给 `Command::new`，否则会得到 os error 5；
 /// 对常见安装根目录尝试补齐客户端文件名，其余无效目录交给自动探测自愈。
-fn normalize_launch_path(app_type: &str, raw_path: &str) -> Option<String> {
+pub(crate) fn normalize_launch_path(app_type: &str, raw_path: &str) -> Option<String> {
     let trimmed = raw_path.trim();
     if trimmed.is_empty() {
         return None;

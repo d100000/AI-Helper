@@ -23,6 +23,31 @@ pub(crate) fn with_file_lock<T>(
     f()
 }
 
+/// Take the writer's lock without creating a directory or a lock file. Before
+/// the first write the lock may be absent. Discard the snapshot if a writer
+/// creates it during the read (writers leave their lock files in place).
+pub(crate) fn with_read_only_file_lock<T>(
+    path: &Path,
+    read: impl FnOnce() -> Result<T, AppError>,
+) -> Result<T, AppError> {
+    let lock = lock_path(path);
+    reject_link(&lock)?;
+    match File::open(&lock) {
+        Ok(file) => {
+            let _guard = platform::lock(file)?;
+            read()
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            let value = read()?;
+            if lock.try_exists()? {
+                return Err(AppError::Other("配置正在更改，请重新读取".into()));
+            }
+            Ok(value)
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
 fn prepare_parent(path: &Path) -> Result<&Path, AppError> {
     let parent = path
         .parent()

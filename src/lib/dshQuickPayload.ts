@@ -54,6 +54,20 @@ export function dshCurrentSelection(config: DshUIConfig | null | undefined): {
   };
 }
 
+/** 首页显示和测试同一条已保存路由，保留该路由自己的密钥、端点和协议。 */
+export function dshSavedTestModel(config: DshUIConfig | null | undefined) {
+  const routes = config?.routes.filter((route) => route.configured && route.api_key.trim()) ?? [];
+  const selected = config?.default_model;
+  const defaultRoute = selected ? routes.find((route) => route.route === selected.provider) : undefined;
+  const route = defaultRoute ?? routes.find((item) => item.kind === "domestic") ?? routes[0];
+  if (!route) return null;
+  const model = defaultRoute ? selected?.model : route.models[0];
+  return { route, model: model?.trim() ?? "" };
+}
+
+/** 首页测试已保存的指定路由。高级设置仍可按待测模型列表分别测试各协议。 */
+export type DshTestPayload = DshSavePayload & { savedRouteKind?: DshRouteKind };
+
 export interface DshQuickPayload {
   payload: DshSavePayload;
   url: string;
@@ -78,9 +92,12 @@ export interface DshQuickPayload {
 export async function buildDshQuickPayload(
   apiKey: string,
   model: string = DSH_QUICK_MODEL,
+  isCurrent: () => boolean = () => true,
 ): Promise<DshQuickPayload> {
   const key = apiKey.trim();
-  const config = await getDshConfig().catch(() => null);
+  const config = await getDshConfig();
+  if (!isCurrent()) throw new Error("已取消");
+  if (config.read_error) throw new Error(config.read_error);
   const current = dshCurrentSelection(config);
   const url = current?.url ?? DSH_QUICK_URL;
 
@@ -145,23 +162,36 @@ const DSH_ROUTE_LABELS: Record<DshRouteKind, string> = {
 };
 
 /**
- * 保存前的连通性测试：模型按协议会落到哪几条路由，就各测一个代表模型
+ * 接口测试（只发请求，不写配置）：模型按协议会落到哪几条路由，就各测一个代表模型
  * （优先默认模型，其次 deepseek-v4.1-flash，再次该路由第一个模型），任一失败即返回失败。
  */
 export async function runDshConnectivityTests(
-  payload: DshSavePayload,
+  payload: DshTestPayload,
   onEvent: (event: TestStreamEvent) => void,
   log: (text: string, level: "info" | "success" | "error") => void,
   isCurrent: () => boolean = () => true,
 ): Promise<ApiTestResult> {
   const url = payload.base_url || DSH_QUICK_URL;
   const key = payload.api_key.trim();
+  const cancelled = { success: false, message: "已取消" };
+  if (!isCurrent()) return cancelled;
+
+  const testRoute = (kind: DshRouteKind, model: string) => {
+    log(`▶ 测试 ${DSH_ROUTE_LABELS[kind]} · 模型 ${model}`, "info");
+    const runner =
+      kind === "claude" ? testClaudeStream : kind === "codex" ? testCodexStream : testWorkbuddyStream;
+    return isCurrent() ? runner(url, key, model, onEvent) : Promise.resolve(cancelled);
+  };
+  if (payload.savedRouteKind && payload.default_model) {
+    const result = await testRoute(payload.savedRouteKind, payload.default_model);
+    return isCurrent() ? result : cancelled;
+  }
 
   // 中转站按 Key 当前所属分组返回可用模型。分组在 bob-api 网页被切换后，原先的模型可能已无渠道，
-  // 写入后 DeepSeek Harness 会报 model_not_found；代表模型测试只覆盖每条路由的一个模型，因此先逐个核对。
-  // 拉取失败或返回为空时无法判断，交给后面的连通性测试
+  // 这时 DeepSeek Harness 里会报 model_not_found；代表模型测试只覆盖每条路由的一个模型，因此先逐个核对。
+  // 拉取失败或返回为空时无法判断，交给后面的请求测试
   const listed = await fetchDshModels(url, key).catch(() => null);
-  if (!isCurrent()) return { success: false, message: "已取消" };
+  if (!isCurrent()) return cancelled;
   if (listed && listed.length > 0) {
     const missing = payload.models.filter((m) => !listed.includes(m));
     if (missing.length > 0) {
@@ -175,6 +205,7 @@ export async function runDshConnectivityTests(
   }
 
   const classified = await classifyDshModels(payload.models);
+  if (!isCurrent()) return cancelled;
   const kinds = (["domestic", "claude", "codex"] as DshRouteKind[]).filter((kind) =>
     classified.some((c) => c.kind === kind),
   );
@@ -187,11 +218,8 @@ export async function runDshConnectivityTests(
       models.find((m) => m === payload.default_model) ??
       models.find((m) => m === DSH_QUICK_MODEL) ??
       models[0];
-    log(`▶ 测试 ${DSH_ROUTE_LABELS[kind]} · 模型 ${model}`, "info");
-    const runner =
-      kind === "claude" ? testClaudeStream : kind === "codex" ? testCodexStream : testWorkbuddyStream;
-    last = await runner(url, key, model, onEvent);
-    if (!isCurrent()) return { ...last, success: false };
+    last = await testRoute(kind, model);
+    if (!isCurrent()) return cancelled;
     if (!last.success) {
       log(`✗ ${DSH_ROUTE_LABELS[kind]} 测试未通过`, "error");
       return { ...last, success: false };
