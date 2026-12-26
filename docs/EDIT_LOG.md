@@ -18,6 +18,27 @@
 
 <!-- EDIT-LOG:新条目加在这一行下面 -->
 
+### 2026-12-27 04:01 · Codex · 准备 Apple 芯片 Mac 第 7 版发布说明
+
+- **分支** `feat/group-setup`
+- **改动** 在 `docs/releases/v1.0.94-macos.7.md` 说明如何查看分组折扣、参考倍率和计费的区别，以及 Apple 芯片和版本限制。发布仅包含本次对比功能、测试和相关说明，保留并行的登录与用户名改动。
+- **验证** 已核对第 6 版标签和远端分支。签名、公证和公开下载的结果见上传日志。
+
+### 2026-12-27 03:54 · Codex · Apple 芯片 Mac 普通用户选择分组时可对比 SVIP 折扣
+
+- **分支** `feat/group-setup`
+- **改动** 从可用分组接口保留当前倍率和 SVIP 参考倍率。已确认的非会员账号在单个软件和一键配置弹窗中可以看到更低的会员倍率与折数。无有效折扣时保留紧凑列表。参考倍率仅供对比，点击配置仍按原流程重新核验权限。
+- **文件** `src-tauri/src/auth.rs`、`src-tauri/src/lib.rs`、`src/lib/api.ts`、`src/lib/groupPricing.ts`、`src/components/InitializationModal.tsx`、`scripts/test-frontend-security.mjs`。
+- **验证** 类型检查、前端生产构建、167 项前端检查和 15 项分组测试通过。Apple 芯片 Mac 的 Rust 库测试 600 项通过，10 项默认忽略。模拟账号检查普通浅色、深色、批量选择、会员、搜索、刷新和长名称，未使用真实账号验证线上折扣。
+- **仅本机** `output/Mac-首页/分组折扣-*.png` 为示例数据截图。本次未打包、安装或发布。
+
+### 2026-12-27 03:19 · Codex · 发布 Apple 芯片 Mac 第 6 版并更新 TF49 首页改动
+
+- **分支** `feat/group-setup`（`be5c08c4`）、`feat/svip-macos-update`（`31a18d78`）
+- **改动** 从独立提交快照打包并发布 `v1.0.94-macos.6`。在 TF49 合并请求原分支上仅同步本次首页与回归测试，保留上游登录、更新源和签名配置。
+- **验证** 正式快照通过类型检查、160 项前端测试、15 项分组配置测试、24 组离线布局检查、6 次分组切换与 4 组模拟更新场景。下载公开附件复验应用签名、公证、更新清单、更新包及新版首页资源。第 5 版使用的公开接口已能找到第 6 版。合并请求版本通过类型检查、161 项前端测试、15 项分组测试、生产构建和 24 组离线布局检查。
+- **遗留** TF49 合并请求等待检查和审核。检测到两个本机安装位置，未覆盖安装。并行的登录和用户名修改仍留在本地工作区。
+
 ### 2026-12-27 03:12 · Codex · 准备普通用户新版首页的 Mac 第 6 版发布说明
 
 - **分支** `feat/group-setup`
@@ -224,6 +245,13 @@
 
 | 时间 | 谁 | 动作 | 目标 | 提交 | 结果 |
 | --- | --- | --- | --- | --- | --- |
+| 2026-12-27 03:19 +08:00 | Codex | PR | [TF49/AI-Helper#44](https://github.com/TF49/AI-Helper/pull/44) | `31a18d78` | 已更新原请求标题和说明，确认目标 `main`，开放、无冲突、等待上游检查和审核。插件编辑权限不足，改用 GitHub CLI 完成并复核 |
+| 2026-12-27 03:19 +08:00 | Codex | push | [feat/svip-macos-update](https://github.com/d100000/AI-Helper/tree/feat/svip-macos-update) | `31a18d78` | 正式版发布并完成公开校验后，将首页和相关测试追加到 TF49 合并请求分支，核对远端 SHA 一致 |
+| 2026-12-27 03:18 +08:00 | Codex | 发布流程 | [Mac 云端构建](https://github.com/d100000/AI-Helper/actions/runs/51995937388) | `be5c08c4` | 正式版已有本机签名、公证的五个附件，已取消标签自动排队的重复 Mac 构建 |
+| 2026-12-27 03:18 +08:00 | Codex | 发布流程 | [标签检查](https://github.com/d100000/AI-Helper/actions/runs/51995937331) | `be5c08c4` | 版本检查通过，通用打包和发布任务全部跳过 |
+| 2026-12-27 03:18 +08:00 | Codex | Release | [v1.0.94-macos.6](https://github.com/d100000/AI-Helper/releases/tag/v1.0.94-macos.6) | `be5c08c4` | 已设为 Latest。公开接口能发现第 6 版，页面已标明 Intel 停止支持。五个附件回下载校验通过，DMG 和更新包中应用一致，核对 Apple 签名、公证、arm64 架构、更新签名和内嵌首页资源 |
+| 2026-12-27 03:18 +08:00 | Codex | tag | [v1.0.94-macos.6](https://github.com/d100000/AI-Helper/tree/v1.0.94-macos.6) | `be5c08c4` | 发布时创建，已核对远端标签和本地提交一致 |
+| 2026-12-27 03:13 +08:00 | Codex | push | [feat/group-setup](https://github.com/d100000/AI-Helper/tree/feat/group-setup) | `be5c08c4` | 已推送 Apple 芯片 Mac 共用首页和第 6 版说明，核对远端提交一致，发布快照通过类型、160 项前端和 15 项分组配置测试 |
 | 2026-12-27 02:53 +08:00 | Codex | push | [feat/group-setup](https://github.com/d100000/AI-Helper/tree/feat/group-setup) | `166b5aae` | 已推送 Apple 芯片 Mac 的安装检查、发布提醒和说明，核对远端分支一致，保留第 5 版标签和原附件 |
 | 2026-12-27 02:50 +08:00 | Codex | Release | [v1.0.94-macos.5](https://github.com/d100000/AI-Helper/releases/tag/v1.0.94-macos.5) | `6756c908` | 已在下载链接前添加停止支持 Intel Mac 的提示，仍是 Latest，未替换任何附件 |
 | 2026-12-27 02:40 +08:00 | Codex | 发布流程 | [macOS Cloud Release](https://github.com/d100000/AI-Helper/actions/runs/51991214480) | `6756c908` | 正式包已发布，取消同标签触发的重复构建。公开下载 5 个附件，摘要、更新签名、公证、Gatekeeper 和两份应用内容核对通过 |
