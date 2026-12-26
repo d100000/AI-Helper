@@ -451,7 +451,6 @@ async fn check_for_updates() -> Result<updater::UpdateInfo, String> {
 
 #[tauri::command]
 async fn download_and_install_update(
-    app: tauri::AppHandle,
     version: String,
     on_event: tauri::ipc::Channel<updater::UpdateDownloadEvent>,
 ) -> Result<(), String> {
@@ -460,13 +459,32 @@ async fn download_and_install_update(
     }
     #[cfg(target_os = "macos")]
     {
-        macos_updater::download_and_install(app, version, on_event).await
+        Err("请先下载并验证 macOS 更新，再单独安装".into())
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = app;
         Err("这个版本不支持应用内更新，请重新运行安装脚本来升级".to_string())
     }
+}
+
+#[cfg(target_os = "macos")]
+#[tauri::command]
+async fn prepare_macos_update(
+    app: tauri::AppHandle,
+    version: String,
+    on_event: tauri::ipc::Channel<updater::UpdateDownloadEvent>,
+) -> Result<(), String> {
+    macos_updater::prepare(app, version, on_event).await
+}
+
+#[cfg(target_os = "macos")]
+#[tauri::command]
+async fn install_macos_update(
+    app: tauri::AppHandle,
+    version: String,
+    automatic: bool,
+) -> Result<bool, String> {
+    macos_updater::install(app, version, automatic).await
 }
 
 #[tauri::command]
@@ -1068,6 +1086,10 @@ pub fn run() {
             uninstall_skill,
             check_for_updates,
             download_and_install_update,
+            #[cfg(target_os = "macos")]
+            prepare_macos_update,
+            #[cfg(target_os = "macos")]
+            install_macos_update,
             check_bob_api_network,
             test_codex_config,
             test_claude_config,
@@ -1148,6 +1170,12 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building ai-helper")
         .run(|_app_handle, _event| {
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::ExitRequested { code, api, .. } = &_event {
+                if macos_updater::defer_exit(*code) {
+                    api.prevent_exit();
+                }
+            }
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen { .. } = _event {
                 if let Some(window) = _app_handle.get_webview_window("main") {

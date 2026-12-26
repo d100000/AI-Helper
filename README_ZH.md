@@ -100,7 +100,17 @@ Windows 版依赖 Microsoft Edge WebView2 Runtime，Windows 11 通常已预装�
 curl -fsSL https://raw.githubusercontent.com/d100000/AI-Helper/main/scripts/install-macos.sh -o install-macos.sh && /bin/bash install-macos.sh
 ```
 
-脚本从本仓库选择适合当前芯片的版本，校验 SHA-256，默认安装到 `~/Applications`，无需 `sudo`。使用 `v1.0.88-macos.6` 或更早版本时，需先手动升级一次。支持自动更新的版本会在启动时和运行期间定期检查 GitHub，验证清单和安装包签名后自动安装。你可以立即重启应用，也可以留到下次启动时生效。[Mac 发布页](https://github.com/d100000/AI-Helper/releases)
+脚本从本仓库选择适合当前芯片的版本，校验 SHA-256，默认安装到 `~/Applications`，无需 `sudo`。
+
+### Mac 更新方式（开发版，尚未发布）
+
+AI Helper 启动时会在后台检查 GitHub 上的新版本，运行期间每隔 6 小时再检查一次。发现适合当前 Mac 的更新后，会下载更新并验证发布清单和应用包的签名。如果窗口已隐藏或最小化，验证完成后还会尝试发送系统通知。
+
+- **默认由你决定安装时间**。更新就绪后，标题栏会显示「安装并重启」。你可以继续工作，方便时再点击。安装包暂存在内存中，安装前完全退出会在下次启动时重新下载。
+- **如需后台安装**，请开启「设置 → 关于 → 自动安装更新」。AI Helper 会先检查写入权限，符合条件时在后台安装，不会强制重启。下次完全退出并重新打开 AI Helper 时，新版本生效。关闭窗口可能只会隐藏应用，可按 ⌘Q 退出。
+- **如果 macOS 要求授权**，请手动点击「安装并重启」继续。若无法原地更新，可到 [Mac 发布页](https://github.com/d100000/AI-Helper/releases) 下载 DMG 安装。
+
+旧版客户端在升级前仍沿用原有更新方式。使用 `v1.0.88-macos.6` 或更早版本时，需先手动升级一次。
 
 ### Apple 芯片 Mac 的离线 PKG 安装
 

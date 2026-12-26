@@ -32,6 +32,7 @@ import { cn, CURSOR_RESTORE_NOTICE, isResetApplied } from "../../lib/utils";
 import type { MainNav } from "../../types";
 import type { ResetPreview, ResetResult } from "../../types";
 import { ButtonToLoaderToSuccess } from "../ui/ButtonToLoaderToSuccess";
+import { MacUpdateStatus, type MacUpdater } from "../MacUpdateStatus";
 import {
   Dialog,
   DialogContent,
@@ -49,6 +50,7 @@ interface SettingsViewProps {
   onOpenFeedback: () => void;
   onCheckUpdates: () => void | Promise<unknown>;
   isCheckingUpdates: boolean;
+  macUpdater?: MacUpdater;
 }
 const LANGUAGES = [
   { id: "zh-CN", label: "简体中文" },
@@ -74,6 +76,7 @@ export function SettingsView({
   onOpenFeedback,
   onCheckUpdates,
   isCheckingUpdates,
+  macUpdater,
 }: SettingsViewProps) {
   const [activeTab, setActiveTab] = useState<SettingsTab>("general");
   const { settings, loadingAutoStart, updateSetting } = preferences;
@@ -518,7 +521,19 @@ export function SettingsView({
               </div>
 
               <div className="flex items-center gap-3 mt-6">
-                <ButtonToLoaderToSuccess
+                {macUpdater ? (
+                  macUpdater.phase === "idle" || macUpdater.phase === "checking" ? (
+                    <button
+                      type="button"
+                      disabled={isCheckingUpdates}
+                      onClick={() => void onCheckUpdates()}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--gold,#2563eb)] px-4 py-2 text-xs font-semibold text-[color:var(--ink,#fff)] hover:brightness-95 disabled:opacity-70"
+                    >
+                      <RefreshCw size={13} className={isCheckingUpdates ? "animate-spin" : ""} />
+                      {isCheckingUpdates ? "正在检查" : "检查更新"}
+                    </button>
+                  ) : <MacUpdateStatus updater={macUpdater} />
+                ) : <ButtonToLoaderToSuccess
                   accent="blue"
                   disabled={isCheckingUpdates}
                   className="px-4 py-2 min-w-[120px]"
@@ -534,7 +549,7 @@ export function SettingsView({
                   onAction={async () => {
                     await onCheckUpdates();
                   }}
-                />
+                />}
 
                 <button
                   type="button"
@@ -554,6 +569,28 @@ export function SettingsView({
                   <span>访问官网</span>
                 </button>
               </div>
+              {macUpdater && (
+                <label className="mt-6 flex w-full max-w-lg cursor-pointer items-center justify-between gap-6 border-t border-slate-200/80 pt-4 text-left dark:border-white/10">
+                  <span>
+                    <span className="block text-xs font-semibold text-slate-900 dark:text-white">自动安装更新</span>
+                    <span className="mt-1 block text-[11px] leading-5 text-slate-600 dark:text-gray-400">
+                      {macUpdater.autoInstall
+                        ? "后台安装已验证的更新，下次启动生效。需要授权时会提醒你手动安装。"
+                        : "自动下载并验证，点击「安装并重启」后安装。开启后可在后台安装，无需立即重启。"}
+                    </span>
+                  </span>
+                  <input
+                    type="checkbox"
+                    role="switch"
+                    aria-label="自动安装更新"
+                    checked={macUpdater.autoInstall}
+                    disabled={macUpdater.phase === "installing"}
+                    onChange={event => macUpdater.setAutoInstall(event.target.checked)}
+                    className="peer sr-only"
+                  />
+                  <span aria-hidden className="h-6 w-11 shrink-0 rounded-full bg-slate-300 p-0.5 transition-colors after:block after:size-5 after:rounded-full after:bg-white after:shadow-sm after:transition-transform peer-checked:bg-[var(--gold,#2563eb)] peer-checked:after:translate-x-5 peer-focus-visible:ring-2 peer-focus-visible:ring-blue-400 peer-focus-visible:ring-offset-2 peer-disabled:opacity-50 dark:bg-white/20" />
+                </label>
+              )}
             </div>
           </div>
         )}

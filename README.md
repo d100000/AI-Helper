@@ -86,7 +86,17 @@ Windows needs Microsoft Edge WebView2 Runtime, which is preinstalled on most Win
 curl -fsSL https://raw.githubusercontent.com/d100000/AI-Helper/main/scripts/install-macos.sh -o install-macos.sh && /bin/bash install-macos.sh
 ```
 
-The installer selects a build for your processor from this repository, checks its SHA-256 digest, and installs it in `~/Applications` without `sudo`. Versions through `v1.0.88-macos.6` require one manual upgrade to a build with automatic updates. That build checks GitHub on launch and periodically while running. It verifies the release manifest and update package before installing and lets you choose when to restart. [Mac releases](https://github.com/d100000/AI-Helper/releases)
+The installer selects a build for your processor from this repository, checks its SHA-256 digest, and installs it in `~/Applications` without `sudo`.
+
+### Mac updates in the unreleased development build
+
+AI Helper checks GitHub in the background at launch and every six hours while running. When it finds a compatible update, it downloads the update and verifies the signatures on the manifest and app package. If the window is hidden or minimized, AI Helper also requests a system notification after verification.
+
+- **By default**, the title bar shows **Install and Restart** (安装并重启) when the update is ready. You can keep working and click it when convenient. The verified package stays in memory. If you quit before installing, AI Helper downloads it again on the next launch.
+- **To install in the background**, turn on **Settings → About → Automatically install updates** (设置 → 关于 → 自动安装更新). AI Helper checks write access before attempting installation and lets you keep working. The new version takes effect the next time you fully quit and reopen AI Helper. Closing the window can hide the app, so use ⌘Q to quit.
+- **If macOS requires authorization**, click **Install and Restart** to proceed. If the app cannot be updated in place, download the DMG from [Mac releases](https://github.com/d100000/AI-Helper/releases).
+
+Earlier builds keep their existing update behavior until you upgrade. Versions through `v1.0.88-macos.6` require one manual upgrade.
 
 ### Install from an Apple Silicon PKG
 

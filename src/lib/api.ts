@@ -1507,6 +1507,22 @@ export type UpdateDownloadEvent =
       event: "Finished";
     };
 
+// Only Rust handles package bytes. The WebView can request a version, never a file or URL.
+export function prepareMacosUpdate(
+  version: string,
+  onEvent: (event: UpdateDownloadEvent) => void,
+): Promise<void> {
+  return invoke<void>("prepare_macos_update", {
+    version,
+    onEvent: new Channel<UpdateDownloadEvent>(onEvent),
+  });
+}
+
+/** False means automatic installation was deferred for explicit user interaction. */
+export function installMacosUpdate(version: string, automatic: boolean): Promise<boolean> {
+  return invoke<boolean>("install_macos_update", { version, automatic });
+}
+
 export async function downloadAndInstallUpdate(
   version: string,
   onEvent: (event: UpdateDownloadEvent) => void,

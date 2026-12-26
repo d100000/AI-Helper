@@ -49,6 +49,7 @@ import { cn } from "./lib/utils";
 import { checkBobApiNetwork, openUrl, isTauri, exitApp } from "./lib/api";
 import { isMac } from "./lib/platform";
 import { ForceUpdateModal, useAppUpdater } from "./components/ForceUpdateModal";
+import { MacUpdateStatus } from "./components/MacUpdateStatus";
 import { useSettings } from "./lib/useSettings";
 import { accountGateway, type MainNav, type AgentTool, type UserInfo } from "./types";
 import { dshBindingToolId } from "./lib/dshQuickPayload";
@@ -212,6 +213,8 @@ function AppContent() {
 
 
 
+  const updater = useAppUpdater();
+  const macUpdater = isMac() && isTauri ? updater : undefined;
   const {
     phase: updatePhase,
     backendInfo: updateBackendInfo,
@@ -227,13 +230,14 @@ function AppContent() {
     handleRestart: handleUpdateRestart,
     handleClose: handleUpdateClose,
     handleExit: handleUpdateExit,
-  } = useAppUpdater();
+  } = updater;
+  const updateOpen = !macUpdater && updatePhase !== "idle" && updatePhase !== "checking";
 
   const announcements = useAnnouncements(
     // 公告的版本范围按产品版本匹配，界面仍显示完整的 macOS 构建号。
     packageVersion, settings,
     !isBootCheckComplete || !isAuthReady ||
-    updatePhase !== "idle" || loginModalOpen || tokenModalOpen || initModalOpen ||
+    updateOpen || loginModalOpen || tokenModalOpen || initModalOpen ||
     feedbackModalOpen || qqGroupModalOpen || toolsOpen || helpMenuOpen || userMenuOpen,
   );
 
@@ -303,11 +307,7 @@ function AppContent() {
   // 更新期间收起登录和配置弹窗，保留未登录时的本地操作。
   useEffect(() => {
     if (!isBootCheckComplete) return;
-    if (
-      updatePhase === "downloading" ||
-      updatePhase === "installing" ||
-      updatePhase === "ready"
-    ) {
+    if (updateOpen) {
       setLoginModalOpen(false);
       setInitTarget(null);
       setTokenModalOpen(false);
@@ -315,7 +315,7 @@ function AppContent() {
     }
   }, [
     isBootCheckComplete,
-    updatePhase,
+    updateOpen,
     setLoginModalOpen,
     setTokenModalOpen,
   ]);
@@ -351,11 +351,7 @@ function AppContent() {
   // 初始化完成后自动提示一次社群入口；用户关闭后写入 localStorage，不再自动弹出
   useEffect(() => {
     if (!isBootCheckComplete || !isAuthReady) return;
-    if (
-      updatePhase === "downloading" ||
-      updatePhase === "installing" ||
-      updatePhase === "ready"
-    ) {
+    if (updateOpen) {
       return;
     }
     if (initModalOpen || loginModalOpen || !isInitialized) return;
@@ -370,7 +366,7 @@ function AppContent() {
   }, [
     isBootCheckComplete,
     isAuthReady,
-    updatePhase,
+    updateOpen,
     initModalOpen,
     loginModalOpen,
     isInitialized,
@@ -461,6 +457,7 @@ function AppContent() {
 
         {/* 右侧：帮助支持 Popover + 日夜主题切换 + Windows 窗口控制按钮 */}
         <div className="flex items-center gap-1.5 pr-1 pointer-events-auto">
+          {macUpdater && <MacUpdateStatus updater={macUpdater} />}
           <button
             type="button"
             className="relative flex h-7 w-7 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-black/5 hover:text-blue-600 dark:text-gray-300 dark:hover:bg-white/10"
@@ -909,6 +906,7 @@ function AppContent() {
                     onOpenFeedback={() => setFeedbackModalOpen(true)}
                     onCheckUpdates={() => checkForUpdates(true)}
                     isCheckingUpdates={isManualChecking}
+                    macUpdater={macUpdater}
                   />
                   </Suspense>
                 </motion.div>
@@ -945,7 +943,7 @@ function AppContent() {
 
       <AnnouncementModal center={announcements} />
 
-      <ForceUpdateModal
+      {!macUpdater && <ForceUpdateModal
         phase={updatePhase}
         backendInfo={updateBackendInfo}
         currentSource={updateCurrentSource}
@@ -957,7 +955,7 @@ function AppContent() {
         onRestart={handleUpdateRestart}
         onClose={handleUpdateClose}
         onExit={handleUpdateExit}
-      />
+      />}
 
       <InitializationModal
         open={initModalOpen && isAuthReady}
@@ -1067,7 +1065,7 @@ function AppContent() {
       )}
 
       {/* ── 阶段 2：启动凭据初次校验恢复微过渡 ── */}
-      {isBootCheckComplete && updatePhase === "idle" && !isAuthReady && (
+      {isBootCheckComplete && !updateOpen && !isAuthReady && (
         <div className="fixed inset-0 top-11 z-50 flex flex-col items-center justify-center bg-slate-950/75 backdrop-blur-md select-none">
           <div className="w-12 h-12 rounded-2xl bg-neutral-900 border border-neutral-700 flex items-center justify-center shadow-lg mb-3">
             <Loader2 className="w-6 h-6 text-white animate-spin" />
@@ -1080,8 +1078,12 @@ function AppContent() {
 
       {/* ── 全局 Toast 通知 ── */}
       <Toaster
+        theme={isDark ? "dark" : "light"}
         position="top-center"
         toastOptions={{
+          actionButtonStyle: isSvip
+            ? { background: "var(--gold)", color: "var(--ink)", fontWeight: 600 }
+            : undefined,
           style: isDark
             ? {
                 background: "rgba(18, 21, 34, 0.95)",

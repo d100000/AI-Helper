@@ -88,6 +88,10 @@ function environment() {
     }
   };
   env.impl = {
+    prepareMacosUpdate: () => undefined,
+    installMacosUpdate: () => true,
+    downloadAndInstallUpdate: () => undefined,
+    relaunch: () => undefined, exit: () => undefined,
     getUserTokens: () => [fakeToken], getTokenKey: () => "sk-fake-test-only", setSelectedToken: () => undefined,
     applyApiKeyToAgents: (_key, targets) => ({ results: Object.fromEntries(targets.map(id => [id, true])), errors: {} }),
     getPricingData: () => pricing(), getChannelGroupOverview: () => [], getUserAvailableGroups: () => ["target", "auto"],
@@ -189,13 +193,17 @@ class Harness {
         if (name === "react/jsx-runtime") return { jsx, jsxs: jsx, Fragment: "Fragment" };
         if (name === "react-dom") return { createPortal: (tree) => tree };
         if (name === "gsap") return { default: gsap };
-        if (name === "sonner") return { toast: Object.fromEntries(["success", "warning", "error", "info"].map((kind) =>
-          [kind, (...args) => env.notices.push([kind, ...args])])) };
+        if (name === "sonner") return { toast: {
+          dismiss() {},
+          ...Object.fromEntries(["success", "warning", "error", "info"].map((kind) =>
+            [kind, (...args) => env.notices.push([kind, ...args])])),
+        } };
         if (name.endsWith("/api") || name === "./api") return env.api;
         if (name === "@tauri-apps/api/core") return {
           invoke: (...args) => env.invoke(...args),
           Channel: class { constructor(onmessage) { this.onmessage = onmessage; } },
         };
+        if (name === "@tauri-apps/plugin-process") return { relaunch: env.api.relaunch, exit: env.api.exit };
         if (name.endsWith("/platform")) return { isMac: () => !!env.mac };
         if (name.endsWith("/useAuth")) return { useAuth: () => env.authContext };
         if (name.endsWith("/useModelFetch")) return { useModelFetch: () => ({ models: [], refreshingModels: false }) };
@@ -213,6 +221,7 @@ class Harness {
         if (name.endsWith("/quotaDisplay")) return load("src/lib/quotaDisplay.ts");
         if (name.endsWith("/useBoundTokenGroup")) return load("src/lib/useBoundTokenGroup.ts");
         if (name.endsWith("/tokenKeyFingerprint")) return load("src/lib/tokenKeyFingerprint.ts");
+        if (name.endsWith("/localPreferences")) return load("src/lib/localPreferences.ts");
         if (name.endsWith("/testFailure")) return load("src/lib/testFailure.ts");
         if (name.endsWith("/dshQuickPayload")) return load("src/lib/dshQuickPayload.ts");
         if (name.endsWith("/workbuddyQuick")) return load("src/lib/workbuddyQuick.ts");
@@ -361,75 +370,264 @@ const macRelease = {
   has_update: true, manifest_verified: true, source: "macos_github",
 };
 
-test("macOS checks at startup and every six hours, sharing a concurrent manual check and installing once", async () => {
-  const env = environment(), release = deferred(), install = deferred(), installed = [];
-  env.mac = true;
-  env.api.isTauri = true;
-  let queries = 0;
+const macCheckInterval = 6 * 60 * 60 * 1000;
+const autoInstallKey = "ai_helper_macos_auto_install";
+
+function macUpdaterEnvironment(check = () => macRelease) {
+  const env = environment();
+  env.mac = env.api.isTauri = true;
   env.invoke = (command) => {
     assert.equal(command, "check_for_updates");
-    queries++;
-    return queries === 1 ? { ...macRelease, has_update: false } : release.promise;
+    return check();
   };
-  env.api.downloadAndInstallUpdate = (version) => { installed.push(version); return install.promise; };
+  return env;
+}
+
+test("macOS update IPC works before login and passes only the version, progress channel and install mode", async () => {
+  const env = macUpdaterEnvironment(), calls = [], events = [];
+  env.window.__TAURI_INTERNALS__ = {};
+  env.invoke = async (command, args) => {
+    calls.push(command);
+    assert.equal(args.version, macRelease.latest_version);
+    if (command === "prepare_macos_update") {
+      assert.deepEqual(Object.keys(args).sort(), ["onEvent", "version"]);
+      args.onEvent.onmessage({ event: "Finished" });
+      return;
+    }
+    assert.deepEqual(Object.keys(args).sort(), ["automatic", "version"]);
+    return !args.automatic;
+  };
+  const api = new Harness("useAppUpdater", env).load("src/lib/api.ts");
+  await api.prepareMacosUpdate(macRelease.latest_version, event => events.push(event.event));
+  assert.deepEqual(events, ["Finished"]);
+  assert.deepEqual(calls, ["prepare_macos_update"]);
+  assert.equal(await api.installMacosUpdate(macRelease.latest_version, true), false);
+  assert.equal(await api.installMacosUpdate(macRelease.latest_version, false), true);
+  assert.deepEqual(calls, ["prepare_macos_update", "install_macos_update", "install_macos_update"]);
+});
+
+test("macOS starts unlocked, shares scheduled and manual checks, and stages only after verification", async () => {
+  const release = deferred(), prepared = deferred(), install = deferred();
+  let queries = 0;
+  const env = macUpdaterEnvironment(() => ++queries === 1 ? { ...macRelease, has_update: false } : release.promise);
+  env.impl.prepareMacosUpdate = () => prepared.promise;
+  env.impl.installMacosUpdate = () => install.promise;
   const h = await ready("useAppUpdater", env);
+  assert.equal(h.tree.isBootCheckComplete, true);
+  assert.equal(h.tree.autoInstall, false);
+  h.replayEffects();
   env.advance(100); await settle(h);
   assert.equal(queries, 1);
   assert.equal(env.notices.length, 0);
-  env.advance(6 * 60 * 60 * 1000);
+  env.advance(macCheckInterval);
   const manual = h.tree.checkForUpdates(true);
   release.resolve(macRelease); await settle(h);
   assert.equal(queries, 2);
-  assert.deepEqual(installed, [macRelease.latest_version]);
-  assert.equal(h.tree.phase, "downloading");
-  install.resolve(); await manual; await settle(h);
-  assert.equal(h.tree.phase, "ready");
-  assert.equal(h.tree.isManualChecking, false);
+  assert.equal(env.count("prepareMacosUpdate"), 1);
+  assert.equal(env.count("downloadAndInstallUpdate"), 0);
+  const [version, onEvent] = env.calls.get("prepareMacosUpdate")[0];
+  assert.equal(version, macRelease.latest_version);
+  onEvent({ event: "Started", data: { source: "GitHub", contentLength: 200 } });
+  onEvent({ event: "Progress", data: { chunkLength: 80, downloaded: 80, totalBytes: 200 } });
+  await settle(h);
+  assert.equal(h.tree.downloadProgress, 40);
+  assert.equal(h.tree.progressBytes, 80);
+  assert.equal(h.tree.totalBytes, 200);
+  onEvent({ event: "Finished" });
   h.tree.handleClose(); await settle(h);
+  assert.equal(h.tree.phase, "downloading");
+  await h.tree.handleInstall();
+  assert.equal(env.count("installMacosUpdate"), 0);
+
+  prepared.resolve(); await manual; await settle(h);
+  assert.equal(h.tree.isManualChecking, false);
+  assert.equal(h.tree.phase, "downloaded");
+  assert.equal(env.count("installMacosUpdate"), 0);
+  h.tree.handleClose(); await settle(h);
+  assert.equal(h.tree.phase, "downloaded");
   await h.tree.checkForUpdates(true); await settle(h);
+  assert.equal(env.count("prepareMacosUpdate"), 1);
+  assert.equal(queries, 2);
+
+  // A title-bar click and a notification action can race before React re-renders.
+  const pending = h.tree.handleInstall();
+  env.notices.at(-1)[2].action.onClick();
+  await settle(h);
+  assert.equal(h.tree.phase, "installing");
+  assert.deepEqual(env.calls.get("installMacosUpdate"), [[version, false]]);
+  assert.equal(env.count("relaunch"), 0);
+  install.resolve(true); await pending; await settle(h);
   assert.equal(h.tree.phase, "ready");
+  await h.tree.handleInstall();
+  await h.tree.checkForUpdates(true); await settle(h);
+  assert.equal(env.count("installMacosUpdate"), 1);
+  assert.equal(env.count("relaunch"), 1);
   assert.equal(queries, 2);
   h.unmount();
   assert.equal(env.timers.size, 0);
 });
 
-test("macOS shows failed automatic installs and retries against the release channel", async () => {
-  const env = environment();
-  env.mac = env.api.isTauri = true;
-  env.invoke = async () => macRelease;
-  env.api.downloadAndInstallUpdate = async () => { throw new Error("安装失败"); };
+test("macOS opt-in installs an existing download and persists across launches without restarting", async () => {
+  const env = macUpdaterEnvironment();
+  const h = await ready("useAppUpdater", env);
+  env.advance(100); await settle(h);
+  assert.equal(h.tree.phase, "downloaded");
+  h.tree.setAutoInstall(true); await settle(h);
+  assert.equal(h.tree.autoInstall, true);
+  assert.equal(env.storage.get(autoInstallKey), "true");
+  assert.deepEqual(env.calls.get("installMacosUpdate"), [[macRelease.latest_version, true]]);
+  assert.equal(h.tree.phase, "ready");
+  h.unmount();
+
+  const next = await ready("useAppUpdater", env);
+  assert.equal(next.tree.autoInstall, true);
+  env.advance(100); await settle(next);
+  assert.equal(next.tree.phase, "ready");
+  assert.equal(env.count("installMacosUpdate"), 2);
+  assert.deepEqual(env.calls.get("installMacosUpdate")[1], [macRelease.latest_version, true]);
+  env.advance(macCheckInterval); await settle(next);
+  assert.equal(env.count("relaunch"), 0);
+  assert.equal(env.count("exit"), 0);
+  assert.equal(env.count("prepareMacosUpdate"), 2);
+  env.notices.at(-1)[2].action.onClick(); await settle(next);
+  assert.equal(env.count("relaunch"), 1);
+});
+
+test("macOS uses the latest auto-install preference when an in-flight download completes", async () => {
+  const env = macUpdaterEnvironment(), prepared = deferred();
+  env.storage.set(autoInstallKey, "true");
+  env.impl.prepareMacosUpdate = () => prepared.promise;
+  const h = await ready("useAppUpdater", env);
+  env.advance(100); await settle(h);
+  assert.equal(h.tree.phase, "downloading");
+  h.tree.setAutoInstall(false);
+  prepared.resolve(); await settle(h);
+  assert.equal(h.tree.phase, "downloaded");
+  assert.equal(h.tree.autoInstall, false);
+  assert.notEqual(env.storage.get(autoInstallKey), "true");
+  assert.equal(env.count("installMacosUpdate"), 0);
+});
+
+test("macOS defers an automatic install that needs permission until explicit confirmation", async () => {
+  const env = macUpdaterEnvironment();
+  env.storage.set(autoInstallKey, "true");
+  env.impl.installMacosUpdate = (_version, automatic) => !automatic;
+  const h = await ready("useAppUpdater", env);
+  env.advance(100); await settle(h);
+  assert.equal(h.tree.phase, "downloaded");
+  assert.equal(env.count("relaunch"), 0);
+  assert.deepEqual(env.calls.get("installMacosUpdate"), [[macRelease.latest_version, true]]);
+  await h.tree.handleInstall(); await settle(h);
+  assert.equal(h.tree.phase, "ready");
+  assert.equal(env.count("prepareMacosUpdate"), 1);
+  assert.deepEqual(env.calls.get("installMacosUpdate")[1], [macRelease.latest_version, false]);
+  assert.equal(env.count("relaunch"), 1);
+});
+
+test("macOS ignores a stale install notification after the next scheduled check stages a newer build", async () => {
+  let info = macRelease;
+  const env = macUpdaterEnvironment(() => info);
+  const h = await ready("useAppUpdater", env);
+  env.advance(100); await settle(h);
+  const staleAction = env.notices.at(-1)[2].action;
+  env.advance(macCheckInterval); await settle(h);
+  assert.equal(env.count("prepareMacosUpdate"), 1);
+  info = { ...macRelease, latest_version: "1.0.88-macos.10" };
+  env.advance(macCheckInterval); await settle(h);
+  assert.equal(h.tree.phase, "downloaded");
+  assert.equal(h.tree.backendInfo.latest_version, info.latest_version);
+  staleAction.onClick(); await settle(h);
+  assert.equal(env.count("installMacosUpdate"), 0);
+  env.notices.at(-1)[2].action.onClick(); await settle(h);
+  assert.deepEqual(env.calls.get("installMacosUpdate"), [[info.latest_version, false]]);
+});
+
+test("macOS retries failed verification and installation without relaunching on either failure", async () => {
+  const env = macUpdaterEnvironment();
+  env.impl.prepareMacosUpdate = (_version, onEvent) => {
+    onEvent({ event: "Finished" });
+    throw new Error("更新包验证失败");
+  };
   const h = await ready("useAppUpdater", env);
   env.advance(100); await settle(h);
   assert.equal(h.tree.phase, "error");
-  const modal = await ready("ForceUpdateModal", env, {
-    ...h.tree, backendInfo: { ...macRelease, download_url: "https://example.com/old-channel",
-      candidate_mirrors: [{ name: "old-mirror", url: "https://example.com/old-mirror" }] },
-  });
-  const link = findByTitle(modal.tree, "在 GitHub Releases 页面查看");
-  assert.equal(link.props.href, "https://github.com/d100000/AI-Helper/releases/tag/v1.0.88-macos.7");
-  assert.equal(textOf(modal.tree).includes("old-mirror"), false);
-  link.props.onClick({ preventDefault() {} });
-  assert.equal(env.calls.get("openUrl")[0][0], link.props.href);
-  env.api.downloadAndInstallUpdate = async () => {};
+  assert.match(h.tree.errorMessage, /更新包验证失败/);
+  await h.tree.handleInstall();
+  assert.equal(env.count("installMacosUpdate"), 0);
+  env.impl.prepareMacosUpdate = () => undefined;
   h.tree.handleRetry(); await settle(h);
+  assert.equal(h.tree.phase, "downloaded");
+  env.impl.installMacosUpdate = () => { throw new Error("安装失败"); };
+  await h.tree.handleInstall(); await settle(h);
+  assert.equal(h.tree.phase, "error");
+  assert.match(h.tree.errorMessage, /安装失败/);
+  assert.equal(env.count("relaunch"), 0);
+  env.impl.installMacosUpdate = () => true;
+  h.tree.handleRetry(); await settle(h);
+  assert.equal(h.tree.phase, "downloaded");
+  await h.tree.handleInstall(); await settle(h);
   assert.equal(h.tree.phase, "ready");
-  let restarts = 0;
-  modal.render({ ...h.tree, onRestart: () => { restarts++; } });
-  env.advance(3000); await settle(modal);
-  assert.equal(restarts, 0);
+  assert.equal(env.count("relaunch"), 1);
 });
 
-test("macOS refuses unverified updates, keeps legacy releases manual and distinguishes missing packages", async () => {
-  const env = environment();
-  env.mac = env.api.isTauri = true;
-  let info = { ...macRelease, manifest_verified: undefined }, installs = 0;
-  env.invoke = async () => info;
-  env.api.downloadAndInstallUpdate = async () => { installs++; };
+test("macOS restores the restart action after a WebView reload without another download", async () => {
+  const env = macUpdaterEnvironment(() => ({ ...macRelease, source: "macos_installed" }));
+  env.storage.set(autoInstallKey, "true");
   const h = await ready("useAppUpdater", env);
+  env.advance(100); await settle(h);
+  assert.equal(h.tree.phase, "ready");
+  assert.equal(h.tree.backendInfo.latest_version, macRelease.latest_version);
   await h.tree.checkForUpdates(true); await settle(h);
+  assert.equal(env.count("prepareMacosUpdate"), 0);
+  assert.equal(env.count("installMacosUpdate"), 0);
+  assert.equal(env.count("relaunch"), 0);
+  env.notices.at(-1)[2].action.onClick(); await settle(h);
+  assert.equal(env.count("relaunch"), 1);
+});
+
+test("macOS reports relaunch failure without force-quitting or reinstalling", async () => {
+  const env = macUpdaterEnvironment();
+  env.impl.relaunch = () => { throw new Error("relaunch failed"); };
+  const h = await ready("useAppUpdater", env);
+  env.advance(100); await settle(h);
+  await h.tree.handleInstall(); await settle(h);
+  assert.equal(h.tree.phase, "ready");
+  assert.equal(env.count("exit"), 0);
+  assert.equal(env.notices.at(-1)[0], "error");
+  env.impl.relaunch = () => undefined;
+  await h.tree.handleRestart(); await settle(h);
+  assert.equal(env.count("relaunch"), 2);
+  assert.equal(env.count("installMacosUpdate"), 1);
+});
+
+test("macOS reports automatic manifest verification errors and refuses unsigned downloads", async () => {
+  const env = macUpdaterEnvironment(() => { throw "更新清单验证失败：签名不匹配"; });
+  env.storage.set(autoInstallKey, "true");
+  const h = await ready("useAppUpdater", env);
+  env.advance(100); await settle(h);
   assert.equal(h.tree.phase, "error");
-  info = { ...info, source: "notify_only", download_url: "https://example.com/old-channel" };
+  assert.match(h.tree.errorMessage, /更新清单验证失败/);
+  assert.equal(env.notices.at(-1)[0], "error");
+  for (const manifest_verified of [undefined, false]) {
+    env.invoke = async () => ({ ...macRelease, manifest_verified });
+    await h.tree.checkForUpdates(true); await settle(h);
+    assert.equal(h.tree.phase, "error");
+  }
+  assert.equal(env.count("prepareMacosUpdate"), 0);
+  assert.equal(env.count("installMacosUpdate"), 0);
+});
+
+test("macOS keeps legacy releases manual, limits automatic reminders and distinguishes missing packages", async () => {
+  let info = { ...macRelease, manifest_verified: false, source: "notify_only", download_url: "https://example.com/old-channel" };
+  const env = macUpdaterEnvironment(() => info);
+  const h = await ready("useAppUpdater", env);
+  env.advance(100); await settle(h);
+  assert.equal(h.tree.phase, "manual");
+  assert.equal(env.notices.length, 1);
+  env.advance(macCheckInterval); await settle(h);
+  assert.equal(env.notices.length, 1);
   await h.tree.checkForUpdates(true); await settle(h);
+  assert.equal(env.notices.length, 2);
   env.notices.at(-1)[2].action.onClick();
   assert.equal(env.calls.get("openUrl").at(-1)[0], "https://github.com/d100000/AI-Helper/releases/tag/v1.0.88-macos.7");
   info = { ...info, source: "macos_no_package", has_update: false };
@@ -437,23 +635,22 @@ test("macOS refuses unverified updates, keeps legacy releases manual and disting
   assert.match(env.notices.at(-1)[2].description, /没有适用于这台 Mac/);
   env.notices.at(-1)[2].action.onClick();
   assert.equal(env.calls.get("openUrl").at(-1)[0], "https://github.com/d100000/AI-Helper/releases");
-  assert.equal(installs, 0);
+  assert.equal(env.count("prepareMacosUpdate"), 0);
+  assert.equal(env.count("installMacosUpdate"), 0);
 });
 
 test("offline macOS checks stay silent at startup and offer the fork release page on manual retry", async () => {
-  const env = environment();
-  env.mac = env.api.isTauri = true;
-  env.invoke = async () => { throw new Error("GitHub 无法连接"); };
+  const env = macUpdaterEnvironment(() => { throw new Error("GitHub 无法连接"); });
   const h = await ready("useAppUpdater", env);
   env.advance(100); await settle(h);
   assert.equal(h.tree.phase, "idle");
   assert.equal(h.tree.isBootCheckComplete, true);
+  assert.equal(env.notices.length, 0);
   await h.tree.checkForUpdates(true); await settle(h);
   assert.equal(h.tree.phase, "error");
-  const modal = await ready("ForceUpdateModal", env, h.tree);
-  assert.equal(findByTitle(modal.tree, "在 GitHub Releases 页面查看").props.href,
-    "https://github.com/d100000/AI-Helper/releases");
-  assert.match(textOf(modal.tree), /无法检查更新/);
+  env.notices.at(-1)[2].action.onClick();
+  assert.equal(env.calls.get("openUrl").at(-1)[0], "https://github.com/d100000/AI-Helper/releases");
+  assert.equal(env.count("prepareMacosUpdate"), 0);
 });
 
 test("Windows retains its release link, startup-only schedule and restart countdown", async () => {
