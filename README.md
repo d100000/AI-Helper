@@ -88,7 +88,7 @@ curl -fsSL https://raw.githubusercontent.com/d100000/AI-Helper/main/scripts/inst
 
 The installer selects a build for your processor from this repository, checks its SHA-256 digest, and installs it in `~/Applications` without `sudo`.
 
-### Mac updates in the unreleased development build
+### Mac updates starting with `v1.0.94-macos.5`
 
 AI Helper checks GitHub in the background at launch and every six hours while running. When it finds a compatible update, it downloads the update and verifies the signatures on the manifest and app package. If the window is hidden or minimized, AI Helper also requests a system notification after verification.
 

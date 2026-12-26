@@ -102,7 +102,7 @@ curl -fsSL https://raw.githubusercontent.com/d100000/AI-Helper/main/scripts/inst
 
 脚本从本仓库选择适合当前芯片的版本，校验 SHA-256，默认安装到 `~/Applications`，无需 `sudo`。
 
-### Mac 更新方式（开发版，尚未发布）
+### Mac 更新方式（自 `v1.0.94-macos.5` 起）
 
 AI Helper 启动时会在后台检查 GitHub 上的新版本，运行期间每隔 6 小时再检查一次。发现适合当前 Mac 的更新后，会下载更新并验证发布清单和应用包的签名。如果窗口已隐藏或最小化，验证完成后还会尝试发送系统通知。
 
