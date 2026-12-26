@@ -18,6 +18,35 @@
 
 <!-- EDIT-LOG:新条目加在这一行下面 -->
 
+### 2026-12-27 04:59 · Codex · 准备 Apple 芯片 Mac 第 8 版发布
+
+- **分支** `feat/group-setup`
+- **改动** 汇总首页分组名称、长名称提示和会员实时倍率修复。在 `docs/releases/v1.0.94-macos.8.md` 说明升级步骤及 Intel 停止支持安排。发布快照仅包含本轮 Mac 改动和对应测试、日志及说明。
+- **验证** 已核对第 7 版标签、最新版及 TF49 已有合并请求。正式发布验证结果见上传日志。
+
+### 2026-12-27 04:55 · Codex · 修复 Apple 芯片 Mac 首页误报暂无 SVIP 分组优惠
+
+- **分支** `feat/group-setup`
+- **改动** 第 7 版首页依赖缓存中成对的原价和会员价，会员价表为空时会过滤所有分组。首页改用选组窗口的账号可用分组及生效倍率，按倍率升序展示，标出有效分组数。仅返回名称的旧接口保留会员费率回退。区分空权限、未确认和查询失败，五分钟后刷新，后台时延至窗口聚焦再查。未修改计费或配置逻辑。
+- **文件** `src/components/workbench/HomeBanner.tsx`、`src/components/workbench/desk-home.css`、`scripts/test-frontend-security.mjs`。
+- **验证** 只读核对已安装的 `macos.7`，复现首页刷新仍空、选组窗口可见 22 项。前端生产构建、类型检查、176 项前端检查和 15 项分组测试通过。用已观察到的倍率和空会员价表离线回放，在两种普通外观和六款会员皮肤下完成 40 组检查。
+- **仅本机** `output/Mac-首页/会员分组倍率-*.png` 为回放截图，账号信息为示例。本次未打包、安装或发布。
+
+### 2026-12-27 04:32 · Codex · Apple 芯片 Mac 首页卡片常显所选分组，会员只看实际倍率
+
+- **分支** `feat/group-setup`
+- **改动** 六款软件的已配置卡片分行显示分组和模型。长分组名单行省略，悬停或键盘聚焦可查看全名。使用账号列表和本地配置核对分组，旧绑定只在本机比对已缓存的密钥，无法确认时不展示。调整低高度窗口间距。SVIP 首页、优惠列表和选组弹窗只展示适用倍率，保留非会员的折扣对比。
+- **文件** `src/components/workbench/`、`src/components/InitializationModal.tsx`、`src/lib/{api,groupSetup,tokenKeyFingerprint,useBoundTokenGroup}.ts`、`src-tauri/src/{auth,lib}.rs`、`scripts/test-{frontend-security,group-setup}.mjs`。
+- **验证** 前端生产构建、类型检查、173 项前端检查和 15 项分组测试通过。Apple 芯片 Mac 库测试 601 项通过，10 项默认忽略。普通浅色、深色和六款会员皮肤共 40 组离线布局检查通过，覆盖长名称、悬停、键盘提示、按钮位置及倍率显示。未用真实账号联调。
+- **仅本机** `output/Mac-首页/卡片分组-*.png` 为模拟数据预览。本次未打包、安装或发布。
+
+### 2026-12-27 04:09 · Codex · 发布 Apple 芯片 Mac 第 7 版并向 TF49 追加分组折扣
+
+- **分支** `feat/group-setup`、`feat/svip-macos-update`
+- **改动** 已从独立的发布快照打包并发布 `v1.0.94-macos.7`。在 TF49 原合并请求上同步六个功能和测试文件，保留上游登录、更新地址及签名配置。
+- **验证** 公开下载的安装包与更新包一致，已验证两种更新签名、Apple 公证和内嵌折扣对比资源。第 6 版使用的公开接口可发现第 7 版。两边的前端生产构建均通过 11 组模拟界面检查，发布版通过 4 组模拟更新测试。合并请求版本通过类型检查、164 项前端检查、15 项分组测试、严格 Clippy 和 590 项 Rust 库测试，另有 10 项默认忽略。
+- **遗留** TF49 合并请求待检查与审核。两个本机安装位置均未覆盖，工作区的登录和用户名修改未包含在本次发布。
+
 ### 2026-12-27 04:01 · Codex · 准备 Apple 芯片 Mac 第 7 版发布说明
 
 - **分支** `feat/group-setup`
@@ -245,6 +274,13 @@
 
 | 时间 | 谁 | 动作 | 目标 | 提交 | 结果 |
 | --- | --- | --- | --- | --- | --- |
+| 2026-12-27 04:08 +08:00 | Codex | PR | [TF49/AI-Helper#44](https://github.com/TF49/AI-Helper/pull/44) | `72088f92` | 已更新原请求的标题和说明，复核最新提交和目标 `main`，无冲突，等待上游检查和审核。插件无编辑权限，已用 GitHub CLI 完成 |
+| 2026-12-27 04:08 +08:00 | Codex | push | [feat/svip-macos-update](https://github.com/d100000/AI-Helper/tree/feat/svip-macos-update) | `72088f92` | 第 7 版发布并公开下载验证后推送分组折扣及测试，核对远端提交和六个文件的改动一致 |
+| 2026-12-27 04:07 +08:00 | Codex | 发布流程 | [Mac 云端构建](https://github.com/d100000/AI-Helper/actions/runs/52001765416) | `7a33656d` | 第 7 版已使用本机签名和公证的五个附件，已取消同一标签自动排队的重复 Mac 打包 |
+| 2026-12-27 04:07 +08:00 | Codex | 发布流程 | [标签检查](https://github.com/d100000/AI-Helper/actions/runs/52001765504) | `7a33656d` | 标签检查成功，通用打包和发布任务全部跳过 |
+| 2026-12-27 04:07 +08:00 | Codex | Release | [v1.0.94-macos.7](https://github.com/d100000/AI-Helper/releases/tag/v1.0.94-macos.7) | `7a33656d` | 已设为 Latest，已核对公开页面的 Intel 停止支持提醒。公开回下载五个附件，验证哈希、更新签名、Apple 公证、Gatekeeper、arm64 架构和内嵌折扣对比页面。安装包和更新包内的应用一致，第 6 版使用的公开接口已能发现更新 |
+| 2026-12-27 04:07 +08:00 | Codex | tag | [v1.0.94-macos.7](https://github.com/d100000/AI-Helper/tree/v1.0.94-macos.7) | `7a33656d` | 已核对第 7 版远端标签与发布分支提交一致 |
+| 2026-12-27 04:02 +08:00 | Codex | push | [feat/group-setup](https://github.com/d100000/AI-Helper/tree/feat/group-setup) | `7a33656d` | 已推送 Apple 芯片 Mac 分组折扣和第 7 版说明。核对远端提交与本地一致，发布快照通过类型检查、163 项前端检查、15 项分组测试及 595 项 Rust 库测试，另有 10 项默认忽略 |
 | 2026-12-27 03:19 +08:00 | Codex | PR | [TF49/AI-Helper#44](https://github.com/TF49/AI-Helper/pull/44) | `31a18d78` | 已更新原请求标题和说明，确认目标 `main`，开放、无冲突、等待上游检查和审核。插件编辑权限不足，改用 GitHub CLI 完成并复核 |
 | 2026-12-27 03:19 +08:00 | Codex | push | [feat/svip-macos-update](https://github.com/d100000/AI-Helper/tree/feat/svip-macos-update) | `31a18d78` | 正式版发布并完成公开校验后，将首页和相关测试追加到 TF49 合并请求分支，核对远端 SHA 一致 |
 | 2026-12-27 03:18 +08:00 | Codex | 发布流程 | [Mac 云端构建](https://github.com/d100000/AI-Helper/actions/runs/51995937388) | `be5c08c4` | 正式版已有本机签名、公证的五个附件，已取消标签自动排队的重复 Mac 构建 |
