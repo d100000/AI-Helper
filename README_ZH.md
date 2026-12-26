@@ -32,7 +32,7 @@
 **Bob AI Helper（应用内显示为 AI Helper）是一款 MIT 开源的免费桌面工具。** 登录 Bob API 后，为已安装的客户端选一个分组，AI Helper 会读取可用模型、写入设置并复核本地配置。Cursor 和 Accio Work 使用内置的本地 Bridge。DeepSeek Harness 按协议自动分配 Claude、GPT 和国产模型。
 
 - **当前版本**：<!--ver-->v1.0.94<!--/ver-->（<!--date-->2026-12-22<!--/date-->）
-- **支持平台**：Windows 10 / 11 x64（需要 Microsoft Edge WebView2 Runtime）；macOS 11+，Apple Silicon 与 Intel 分别构建
+- **支持平台**：Windows 10 / 11 x64（需要 Microsoft Edge WebView2 Runtime）；macOS 11+，仅支持 Apple 芯片
 - **许可与费用**：MIT 开源，客户端免费；模型调用按 Bob API 的用量计费
 - **技术栈**：Tauri 2、Rust、React、TypeScript
 - **官网**：[helper.bob-api.com](https://helper.bob-api.com) · **源码**：[github.com/TF49/AI-Helper](https://github.com/TF49/AI-Helper) · **AI 摘要**：[llms.txt](https://helper.bob-api.com/llms.txt)
@@ -90,9 +90,9 @@
 | Windows 10/11 x64 | 安装版 `Setup.exe` | [下载](https://helper.bob-api.com/downloads/AI-Helper-v1.0.94-Windows-x64-Setup.exe) | [下载](https://github.com/TF49/AI-Helper/releases/download/v1.0.94/AI-Helper-v1.0.94-Windows-x64-Setup.exe) |
 | Windows 10/11 x64 | 便携版 `Standalone.zip` | [下载](https://helper.bob-api.com/downloads/AI-Helper-v1.0.94-Windows-x64-Standalone.zip) | [下载](https://github.com/TF49/AI-Helper/releases/download/v1.0.94/AI-Helper-v1.0.94-Windows-x64-Standalone.zip) |
 | macOS 11+ · Apple 芯片 | DMG | — | [Mac 发布页](https://github.com/d100000/AI-Helper/releases) |
-| macOS 11+ · Intel 芯片 | 待发布 Intel 包 | — | [Mac 发布页](https://github.com/d100000/AI-Helper/releases) |
+| macOS · Intel（英特尔）芯片 | 已停止支持 | — | 后续不再提供安装包或更新 |
 
-Windows 版依赖 Microsoft Edge WebView2 Runtime，Windows 11 通常已预装。macOS 用户打开对应芯片的 DMG 后，将 AI Helper 拖到「应用程序」。[官网下载与加速镜像](https://helper.bob-api.com/#downloads) · [上游所有版本](https://github.com/TF49/AI-Helper/releases)
+Windows 版依赖 Microsoft Edge WebView2 Runtime，Windows 11 通常已预装。使用 Apple 芯片的 Mac 用户打开 DMG 后，将 AI Helper 拖到「应用程序」。[官网下载与加速镜像](https://helper.bob-api.com/#downloads) · [上游所有版本](https://github.com/TF49/AI-Helper/releases)
 
 ### macOS 命令行安装
 
@@ -100,7 +100,7 @@ Windows 版依赖 Microsoft Edge WebView2 Runtime，Windows 11 通常已预装�
 curl -fsSL https://raw.githubusercontent.com/d100000/AI-Helper/main/scripts/install-macos.sh -o install-macos.sh && /bin/bash install-macos.sh
 ```
 
-脚本从本仓库选择适合当前芯片的版本，校验 SHA-256，默认安装到 `~/Applications`，无需 `sudo`。
+脚本从本仓库选择最新的 Apple 芯片版，校验 SHA-256，默认安装到 `~/Applications`，无需 `sudo`。
 
 ### Mac 更新方式（自 `v1.0.94-macos.5` 起）
 

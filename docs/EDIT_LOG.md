@@ -18,6 +18,14 @@
 
 <!-- EDIT-LOG:新条目加在这一行下面 -->
 
+### 2026-12-27 02:52 · Codex · Mac 后续仅发布 Apple 芯片版
+
+- **分支** `feat/group-setup`
+- **改动** 在第 5 版下载链接前说明已停止支持 Intel Mac。Mac 专用发布流程为手写及自动生成的说明补充提醒，检查更新清单仅包含当前标签的 Apple 芯片归档。安装脚本在联网前识别 Intel，保留 Rosetta 下对 Apple 芯片的识别。
+- **文件** `.github/workflows/macos-cloud-release.yml`、`scripts/install-macos.sh`、`docs/releases/v1.0.94-macos.5.md`、两份 README 的 Mac 说明。
+- **验证** 公开 Latest 的标签、提交和 5 个附件摘要未变。检查了工作流语法、正式包校验、三种说明来源、三种错误清单及五组模拟硬件信息，未重新打包。
+- **仅本机** 在忽略的 `AGENTS.md` 记录后续打包、提交和发布只做 Apple 芯片 Mac。
+
 ### 2026-12-27 02:32 · Codex · 准备 Mac 第 5 版的正式发布说明
 
 - **分支** `feat/group-setup`
@@ -202,6 +210,14 @@
 
 | 时间 | 谁 | 动作 | 目标 | 提交 | 结果 |
 | --- | --- | --- | --- | --- | --- |
+| 2026-12-27 02:50 +08:00 | Codex | Release | [v1.0.94-macos.5](https://github.com/d100000/AI-Helper/releases/tag/v1.0.94-macos.5) | `6756c908` | 已在下载链接前添加停止支持 Intel Mac 的提示，仍是 Latest，未替换任何附件 |
+| 2026-12-27 02:40 +08:00 | Codex | 发布流程 | [macOS Cloud Release](https://github.com/d100000/AI-Helper/actions/runs/51991214480) | `6756c908` | 正式包已发布，取消同标签触发的重复构建。公开下载 5 个附件，摘要、更新签名、公证、Gatekeeper 和两份应用内容核对通过 |
+| 2026-12-27 02:39 +08:00 | Codex | 发布流程 | [Release](https://github.com/d100000/AI-Helper/actions/runs/51991214452) | `6756c908` | 标签检查通过 |
+| 2026-12-27 02:39 +08:00 | Codex | Release | [v1.0.94-macos.5](https://github.com/d100000/AI-Helper/releases/tag/v1.0.94-macos.5) | `6756c908` | 正式公开 Apple 芯片版，已确认 Latest，包含中文说明、DMG、应用更新包、清单、签名和校验文件 |
+| 2026-12-27 02:39 +08:00 | Codex | 标签 | [v1.0.94-macos.5](https://github.com/d100000/AI-Helper/tree/v1.0.94-macos.5) | `6756c908` | 远端标签与构建提交一致 |
+| 2026-12-27 02:38 +08:00 | Codex | Release | `v1.0.94-macos.5` 草稿 | `6756c908` | 上传 5 件附件，说明、提交、文件大小和 SHA-256 均一致 |
+| 2026-12-27 02:38 +08:00 | Codex | 发布流程 | `v1.0.94-macos.5` 本机 Apple Silicon | `6756c908` | 从干净提交构建，应用及 DMG 签名与公证均通过，更新清单和应用包验签通过 |
+| 2026-12-27 02:33 +08:00 | Codex | push | [feat/group-setup](https://github.com/d100000/AI-Helper/tree/feat/group-setup) | `6756c908` | 已推送会员首页、额度、Mac 自动更新及第 5 版说明。核对远端提交一致，未变更主分支 |
 | 2026-12-27 01:03 +08:00 | Codex | 发布流程 | 本机 `v1.0.94-macos.2` | 本地工作区 | 签名、公证、安装包和更新包验证通过，未推送或发布 |
 | 2026-12-07 14:34 +07:00 | Codex | 合并推送 | [#4](https://github.com/d100000/AI-Helper/pull/4) → `origin/main` | 功能提交 `b4cdceb1` | 本次合并收录首页改动、审查修复及上传记录，[合并前 CI](https://github.com/d100000/AI-Helper/actions/runs/47771921663) 全部通过 |
 | 2026-12-07 14:27 +07:00 | Codex | PR | [#4](https://github.com/d100000/AI-Helper/pull/4) → `main` | `b4cdceb1` | 提交首页保存与测试流程的改动及审查修复 |

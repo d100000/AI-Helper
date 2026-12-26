@@ -125,6 +125,15 @@ jobs:
       - name: Verify finished release files
         run: |
           cd "release/$RELEASE_TAG"
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          platforms = json.loads(Path("latest.json").read_text())["platforms"]
+          tag = os.environ["RELEASE_TAG"]
+          expected = f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/releases/download/{tag}/AI-Helper-{tag}-macOS-aarch64.app.tar.gz"
+          if list(platforms) != ["darwin-aarch64"] or platforms["darwin-aarch64"]["url"] != expected:
+              raise SystemExit("Expected only the Apple silicon update archive for this release.")
+          PY
           shasum -a 256 --check SHA256SUMS.txt
           shasum -a 256 "AI-Helper-$RELEASE_TAG-macOS-aarch64.dmg" "AI-Helper-$RELEASE_TAG-macOS-aarch64.app.tar.gz" latest.json latest.json.sig | sort > "$RUNNER_TEMP/expected-sums"
           sort SHA256SUMS.txt | diff - "$RUNNER_TEMP/expected-sums"
@@ -193,10 +202,16 @@ jobs:
             make_latest=false
           fi
           notes="docs/releases/$RELEASE_TAG.md"
+          notice='> [!IMPORTANT]
+          > **仅支持 Apple 芯片的 Mac。** 本版及后续版本不再支持 Intel（英特尔）芯片的 Mac，也不再提供 Intel 版安装包和更新。请在苹果菜单  →「关于本机」中查看芯片类型。'
           if [[ -f "$notes" ]]; then
+            if ! grep -Fq '本版及后续版本不再支持 Intel' "$notes"; then
+              { printf '%s\n\n' "$notice"; cat "$notes"; } > "$RUNNER_TEMP/macos-release.md"
+              notes="$RUNNER_TEMP/macos-release.md"
+            fi
             note_args=(--notes-file "$notes")
           else
-            note_args=(--generate-notes)
+            note_args=(--notes "$notice" --generate-notes)
           fi
           gh release create "$RELEASE_TAG" release-assets/* --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --title "AI Helper $RELEASE_TAG" "${note_args[@]}" --latest="$make_latest"
+            --title "AI Helper $RELEASE_TAG · Mac（仅 Apple 芯片）" "${note_args[@]}" --latest="$make_latest"

@@ -30,7 +30,7 @@ English | [简体中文](./README_ZH.md)
 **Bob AI Helper** (shown in the app as "AI Helper") is a free, MIT-licensed desktop app for Windows and macOS that sets the API endpoint, API key and model for your AI coding clients from one place. It detects installed clients, writes their local settings, verifies the saved configuration, and launches or restarts the client. Cursor and Accio Work reach third-party models through a built-in local bridge; DeepSeek Harness gets one API key split across Claude, GPT and Chinese-model routes by protocol.
 
 - **Current version:** <!--ver-->v1.0.94<!--/ver--> (<!--date-->2026-12-22<!--/date-->)
-- **Platforms:** Windows 10/11 x64 (requires Microsoft Edge WebView2 Runtime); macOS 11+ on Apple Silicon and Intel
+- **Platforms:** Windows 10/11 x64 (requires Microsoft Edge WebView2 Runtime); macOS 11+ on Apple silicon only
 - **License:** MIT. The app is free; model usage is billed by Bob API.
 - **Built with:** Tauri 2, Rust, React, TypeScript
 
@@ -76,9 +76,9 @@ Latest upstream release: **<!--ver-->v1.0.94<!--/ver-->**. This repository publi
 | Windows 10/11 x64 | Installer `Setup.exe` | [Download](https://helper.bob-api.com/downloads/AI-Helper-v1.0.94-Windows-x64-Setup.exe) | [Download](https://github.com/TF49/AI-Helper/releases/download/v1.0.94/AI-Helper-v1.0.94-Windows-x64-Setup.exe) |
 | Windows 10/11 x64 | Portable `Standalone.zip` | [Download](https://helper.bob-api.com/downloads/AI-Helper-v1.0.94-Windows-x64-Standalone.zip) | [Download](https://github.com/TF49/AI-Helper/releases/download/v1.0.94/AI-Helper-v1.0.94-Windows-x64-Standalone.zip) |
 | macOS 11+ · Apple Silicon | DMG | — | [Mac releases](https://github.com/d100000/AI-Helper/releases) |
-| macOS 11+ · Intel | Intel package pending | — | [Mac releases](https://github.com/d100000/AI-Helper/releases) |
+| macOS · Intel | Support has ended | — | No further installers or updates |
 
-Windows needs Microsoft Edge WebView2 Runtime, which is preinstalled on most Windows 11 systems. On macOS, open the DMG for your processor and drag AI Helper to Applications. [Upstream release archive](https://github.com/TF49/AI-Helper/releases)
+Windows needs Microsoft Edge WebView2 Runtime, which is preinstalled on most Windows 11 systems. On a Mac with Apple silicon, open the DMG and drag AI Helper to Applications. [Upstream release archive](https://github.com/TF49/AI-Helper/releases)
 
 ### Install from Terminal on macOS
 
@@ -86,7 +86,7 @@ Windows needs Microsoft Edge WebView2 Runtime, which is preinstalled on most Win
 curl -fsSL https://raw.githubusercontent.com/d100000/AI-Helper/main/scripts/install-macos.sh -o install-macos.sh && /bin/bash install-macos.sh
 ```
 
-The installer selects a build for your processor from this repository, checks its SHA-256 digest, and installs it in `~/Applications` without `sudo`.
+The installer selects the latest Apple silicon build from this repository, checks its SHA-256 digest, and installs it in `~/Applications` without `sudo`.
 
 ### Mac updates starting with `v1.0.94-macos.5`
 

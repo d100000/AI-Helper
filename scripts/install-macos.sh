@@ -86,7 +86,7 @@ cleanup() {
 main() {
   case "${1:-}" in
     -h|--help)
-      printf 'Usage: bash install-macos.sh [--install-dir PATH]\nInstalls to ~/Applications by default. Requires macOS 11 or later.\n'
+      printf 'Usage: bash install-macos.sh [--install-dir PATH]\nInstalls to ~/Applications by default. Requires Apple silicon and macOS 11 or later. Intel Macs are no longer supported.\n'
       return
       ;;
     --install-dir)
@@ -98,22 +98,14 @@ main() {
   esac
 
   [[ "$(uname -s)" == Darwin ]] || fail "Run the installer on macOS."
+  # Rosetta can report x86_64 through uname on Apple silicon.
+  if [[ "$(uname -m)" != arm64 && "$(/usr/sbin/sysctl -n hw.optional.arm64 2>/dev/null || true)" != 1 ]]; then
+    fail "仅支持 Apple 芯片的 Mac。Intel（英特尔）Mac 已停止支持。Intel Macs are no longer supported."
+  fi
+  local asset_arch=aarch64 binary_arch=arm64
   local macos_version
   macos_version="$(sw_vers -productVersion)"
   [[ "${macos_version%%.*}" -ge 11 ]] || fail "macOS 11 or later is required."
-
-  local asset_arch binary_arch
-  if [[ "$(/usr/sbin/sysctl -n hw.optional.arm64 2>/dev/null || true)" == 1 ]]; then
-    # Rosetta can report x86_64 through uname on Apple Silicon.
-    asset_arch=aarch64
-    binary_arch=arm64
-  else
-    case "$(uname -m)" in
-      arm64) asset_arch=aarch64; binary_arch=arm64 ;;
-      x86_64) asset_arch=x64; binary_arch=x86_64 ;;
-      *) fail "Unsupported macOS processor architecture." ;;
-    esac
-  fi
 
   work_dir="$(mktemp -d "${TMPDIR:-/tmp}/ai-helper-install.XXXXXX")"
   mount_point="$work_dir/mounted"
