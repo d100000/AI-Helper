@@ -18,6 +18,20 @@
 
 <!-- EDIT-LOG:新条目加在这一行下面 -->
 
+### 2026-12-27 03:12 · Codex · 准备普通用户新版首页的 Mac 第 6 版发布说明
+
+- **分支** `feat/group-setup`
+- **改动** 在 `docs/releases/v1.0.94-macos.6.md` 标明 Apple 芯片限制、普通与会员账号的首页区别及第 5 版升级方法。发布范围仅含首页及相关测试与说明，保留工作区并行的登录和用户名修改。
+- **验证** 已核对上一版标签和远端分支。正式包验证和发布结果见上传日志。
+
+### 2026-12-27 03:08 · Codex · Apple 芯片 Mac 普通账号和 SVIP 共用新版首页
+
+- **分支** `feat/group-setup`
+- **改动** 按打包目标启用新版导航、六张软件卡片与一键配置，保留 Bob AI 原标志。普通用户可选浅色和深色，顶部展示可用额度和累计用量。只有已登录且钱包分组确认为 SVIP 的账号才加载会员优惠、皇冠和六款皮肤。分组未确认时保留新版布局。
+- **文件** `vite.config.ts`、`src/lib/platform.ts`、`src/App.tsx`、`src/components/workbench/`、`src/components/desk-nav.css`、`src/assets/desk-wave.svg`、`src/lib/api.ts` 的浏览器演示分组、`scripts/test-frontend-security.mjs`。
+- **验证** 前端生产构建、类型检查、164 项前端行为检查及 15 项分组配置测试通过。用离线模拟账号验证 8 种外观与 3 种窗口尺寸，检查原版标志、按钮、仅配置已安装软件、专属倍率及分组变化后的显示。另验证钱包读取失败时隐藏会员入口。
+- **仅本机** `output/Mac-首页/首页体验.html` 为离线交互预览，使用模拟数据。未打包、替换已安装应用或发布新版本。
+
 ### 2026-12-27 02:52 · Codex · Mac 后续仅发布 Apple 芯片版
 
 - **分支** `feat/group-setup`
@@ -210,6 +224,7 @@
 
 | 时间 | 谁 | 动作 | 目标 | 提交 | 结果 |
 | --- | --- | --- | --- | --- | --- |
+| 2026-12-27 02:53 +08:00 | Codex | push | [feat/group-setup](https://github.com/d100000/AI-Helper/tree/feat/group-setup) | `166b5aae` | 已推送 Apple 芯片 Mac 的安装检查、发布提醒和说明，核对远端分支一致，保留第 5 版标签和原附件 |
 | 2026-12-27 02:50 +08:00 | Codex | Release | [v1.0.94-macos.5](https://github.com/d100000/AI-Helper/releases/tag/v1.0.94-macos.5) | `6756c908` | 已在下载链接前添加停止支持 Intel Mac 的提示，仍是 Latest，未替换任何附件 |
 | 2026-12-27 02:40 +08:00 | Codex | 发布流程 | [macOS Cloud Release](https://github.com/d100000/AI-Helper/actions/runs/51991214480) | `6756c908` | 正式包已发布，取消同标签触发的重复构建。公开下载 5 个附件，摘要、更新签名、公证、Gatekeeper 和两份应用内容核对通过 |
 | 2026-12-27 02:39 +08:00 | Codex | 发布流程 | [Release](https://github.com/d100000/AI-Helper/actions/runs/51991214452) | `6756c908` | 标签检查通过 |
