@@ -20,6 +20,7 @@ import {
 import { toast } from "sonner";
 import { useSettings } from "../../lib/useSettings";
 import { useTheme } from "../theme-provider";
+import { SkinGallery } from "../SvipSkins";
 import { BrandLogo } from "../BrandIcons";
 import {
   isTauri,
@@ -76,7 +77,7 @@ export function SettingsView({
 }: SettingsViewProps) {
   const [activeTab, setActiveTab] = useState<SettingsTab>("general");
   const { settings, loadingAutoStart, updateSetting } = preferences;
-  const { theme, resolvedTheme, setTheme } = useTheme();
+  const { theme, resolvedTheme, setTheme, isSvip } = useTheme();
 
   const [langMenuOpen, setLangMenuOpen] = useState(false);
   const [startupMenuOpen, setStartupMenuOpen] = useState(false);
@@ -427,6 +428,7 @@ export function SettingsView({
         {/* 2. 外观偏好 */}
         {activeTab === "appearance" && (
           <div className="space-y-6 animate-in fade-in-50 duration-200">
+            {isSvip ? <SkinGallery /> : (
             <div>
               <h2 className="text-xs font-bold uppercase tracking-wider text-slate-400 dark:text-gray-500 mb-3 px-1">
                 主题模式
@@ -441,7 +443,7 @@ export function SettingsView({
                       跟随系统外观
                     </div>
                     <p className="text-[11px] text-slate-500 dark:text-gray-400 mt-0.5">
-                      开启后自动匹配操作系统的浅色 / 深色模式；手动切换可使用右上角的主题开关。
+                      开启后自动匹配系统的浅色或深色模式，也可用右上角的开关手动切换。
                     </p>
                   </div>
                 </div>
@@ -449,6 +451,7 @@ export function SettingsView({
                 <label className="relative inline-flex items-center cursor-pointer flex-shrink-0">
                   <input
                     type="checkbox"
+                    aria-label="跟随系统外观"
                     checked={theme === "system"}
                     onChange={(e) =>
                       setTheme(e.target.checked ? "system" : resolvedTheme)
@@ -459,6 +462,7 @@ export function SettingsView({
                 </label>
               </div>
             </div>
+            )}
 
             <div>
               <h2 className="text-xs font-bold uppercase tracking-wider text-slate-400 dark:text-gray-500 mb-3 px-1">

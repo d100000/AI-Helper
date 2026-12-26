@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState, type KeyboardEvent } from "react";
 import { Toaster, toast } from "sonner";
 import {
   Minus,
@@ -38,9 +38,11 @@ import { LoginModal } from "./components/auth/LoginModal";
 import { TokenSelectModal } from "./components/auth/TokenSelectModal";
 import { AccountBalanceCard } from "./components/AccountBalanceCard";
 import { UserAvatar } from "./components/account/UserAvatar";
-import { AuthProvider, useAuth } from "./lib/useAuth";
+import { useAuth } from "./lib/useAuth";
 import { TooltipProvider } from "./components/ui/tooltip";
 import { ThemeToggle } from "./components/ThemeToggle";
+import "./components/svip-nav.css";
+import { SkinMenu } from "./components/SvipSkins";
 import { useTheme } from "./components/theme-provider";
 import { AuroraBackground } from "./components/react-bits/AuroraBackground";
 import { cn } from "./lib/utils";
@@ -61,6 +63,40 @@ const SkillsView = lazy(() => import("./components/views/SkillsView").then((m) =
 const SettingsView = lazy(() => import("./components/views/SettingsView").then((m) => ({ default: m.SettingsView })));
 
 
+const sidebarItems = [
+  {
+    id: "workspace", label: "接入", title: "接入（选择分组）",
+    icon: (
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <rect x="4" y="3" width="16" height="18" rx="4" />
+        <path d="M13 7l-3 5h4l-2 5" fill="currentColor" stroke="none" />
+      </svg>
+    ),
+  },
+  { id: "tools", label: "设备管理", title: "设备管理 (环境检测与应用管理)", icon: <Cast size={19} /> },
+  { id: "skills", label: "技能广场", title: "技能广场 (给 AI 软件一键添加技能)", icon: <Sparkles size={19} /> },
+  { id: "logs", label: "使用日志", title: "使用日志与统计", icon: <Clock size={19} /> },
+  { id: "settings", label: "设置", title: "系统设置与偏好", icon: <SlidersHorizontal size={19} /> },
+] as const;
+
+// 方向键只移动焦点，按回车或空格才加载页面。Tab 仍可逐项访问及进入头像菜单。
+function moveNavFocus(event: KeyboardEvent<HTMLElement>) {
+  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  const buttons = Array.from(event.currentTarget.querySelectorAll("button"));
+  const index = buttons.findIndex((button) => button === event.target);
+  if (index < 0) return;
+  let next: number;
+  switch (event.key) {
+    case "ArrowDown": next = (index + 1) % buttons.length; break;
+    case "ArrowUp": next = (index + buttons.length - 1) % buttons.length; break;
+    case "Home": next = 0; break;
+    case "End": next = buttons.length - 1; break;
+    default: return;
+  }
+  event.preventDefault();
+  buttons[next].focus();
+}
+
 type NetworkState = "checking" | "reachable" | "unreachable";
 
 const mockWindow = {
@@ -78,11 +114,9 @@ const appWindow = isTauri ? getCurrentWindow() : mockWindow;
 
 export default function App() {
   return (
-    <AuthProvider>
-      <TooltipProvider delayDuration={200}>
-        <AppContent />
-      </TooltipProvider>
-    </AuthProvider>
+    <TooltipProvider delayDuration={200}>
+      <AppContent />
+    </TooltipProvider>
   );
 }
 
@@ -129,7 +163,7 @@ function AppContent() {
     localStorage.setItem(COMMUNITY_DISMISSED_KEY, "true");
   };
   const [appVersion, setAppVersion] = useState("...");
-  const { resolvedTheme } = useTheme();
+  const { resolvedTheme, isSvip } = useTheme();
   const isDark = resolvedTheme === "dark";
   const [helpMenuOpen, setHelpMenuOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
@@ -393,7 +427,7 @@ function AppContent() {
             ? activeTool
             : "chatgpt"
       }
-      className="text-slate-800 dark:text-gray-200 transition-colors duration-200 h-screen w-screen overflow-hidden flex flex-col"
+      className="app-background text-slate-800 dark:text-gray-200 transition-colors duration-200 h-screen w-screen overflow-hidden flex flex-col"
     >
       {/* ── 顶部透明沉浸式拖动栏 (Windows 标准窗口控制 + 右上角帮助/日夜切换) ── */}
       <div className="w-full h-10 px-3.5 flex items-center justify-between flex-shrink-0 z-50 select-none cursor-default">
@@ -418,10 +452,12 @@ function AppContent() {
 
         {/* 中间自由拖拽区域 (双击切换窗口最大化/向下还原) */}
         <div
-          className="flex-1 h-full cursor-default"
+          className="flex-1 min-w-0 h-full px-3 flex items-center justify-center cursor-default"
           data-tauri-drag-region
           onDoubleClick={() => void handleToggleMaximize()}
-        />
+        >
+          <BuildBadge appVersion={appVersion} />
+        </div>
 
         {/* 右侧：帮助支持 Popover + 日夜主题切换 + Windows 窗口控制按钮 */}
         <div className="flex items-center gap-1.5 pr-1 pointer-events-auto">
@@ -531,7 +567,7 @@ function AppContent() {
             </Popover.Portal>
           </Popover.Root>
 
-          <ThemeToggle />
+          {isSvip ? <SkinMenu /> : <ThemeToggle />}
 
           {/* Windows / Linux 专属窗口控制三联键 (最小化、最大化/向下还原、关闭) */}
           {!isMac() && (
@@ -593,76 +629,40 @@ function AppContent() {
 
       {/* ── 桌面主工作区双栏布局 (左侧超窄微图标侧边栏 + 右侧主内容展台) ── */}
       <div className="flex-1 min-h-0 flex flex-row overflow-hidden relative z-10">
-        {/* ── 左侧窄图标导航 (100% 对齐图一：宽度 ~82px，仅保留“接入”与“设备管理”及底部头像) ── */}
-        <aside className="w-[82px] flex-shrink-0 flex flex-col justify-between items-center py-2 px-2.5 select-none z-20">
-          {/* 上半部分：接入与设备管理导航键 */}
-          <div className="w-full flex flex-col items-center space-y-4 pt-1">
-            {/* 1. 接入按钮 (主工作台 Agent 矩阵) */}
-            <button
-              type="button"
-              onClick={() => handleSelectNav("workspace")}
-              className={cn(
-                "w-[58px] h-[58px] rounded-2xl flex flex-col items-center justify-center gap-1.5 transition-all cursor-pointer select-none",
-                mainNav === "workspace"
-                  ? "bg-white text-slate-900 shadow-[0_2px_12px_rgba(0,0,0,0.04)] dark:bg-white/15 dark:text-white"
-                  : "text-slate-400 hover:text-slate-700 hover:bg-white/40 dark:text-gray-400 dark:hover:text-white"
-              )}
-              title="接入（选择分组）"
-            >
-              <div className="flex items-center justify-center">
-                <svg
-                  width="20"
-                  height="20"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
+        <aside className={cn(
+          "w-[82px] flex-shrink-0 flex flex-col justify-between items-center py-2 px-2.5 select-none z-20",
+          isSvip && "svip-nav",
+        )}>
+          <nav
+            aria-label="主导航"
+            className="w-full flex flex-col items-center space-y-4 pt-1"
+            onKeyDown={isSvip ? moveNavFocus : undefined}
+          >
+            {sidebarItems.map(({ id, label, title, icon }) => {
+              if (!isSvip && (id === "logs" || id === "settings")) return null;
+              const active = mainNav === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  title={title}
+                  onClick={() => handleSelectNav(id)}
+                  aria-current={active ? "page" : undefined}
+                  className={cn(
+                    "w-[58px] h-[58px] rounded-2xl flex flex-col items-center justify-center gap-1.5 transition-all cursor-pointer select-none",
+                    active
+                      ? "bg-white text-slate-900 shadow-[0_2px_12px_rgba(0,0,0,0.04)] dark:bg-white/15 dark:text-white"
+                      : "text-slate-400 hover:text-slate-700 hover:bg-white/40 dark:text-gray-400 dark:hover:text-white"
+                  )}
                 >
-                  <rect x="4" y="3" width="16" height="18" rx="4" />
-                  <path d="M13 7l-3 5h4l-2 5" fill="currentColor" stroke="none" />
-                </svg>
-              </div>
-              <span className="text-[11px] font-bold leading-none">接入</span>
-            </button>
-
-            {/* 2. 设备管理按钮 */}
-            <button
-              type="button"
-              onClick={() => handleSelectNav("tools")}
-              className={cn(
-                "w-[58px] h-[58px] rounded-2xl flex flex-col items-center justify-center gap-1.5 transition-all cursor-pointer select-none",
-                mainNav === "tools"
-                  ? "bg-white text-slate-900 shadow-[0_2px_12px_rgba(0,0,0,0.04)] dark:bg-white/15 dark:text-white"
-                  : "text-slate-400 hover:text-slate-700 hover:bg-white/40 dark:text-gray-400 dark:hover:text-white"
-              )}
-              title="设备管理 (环境检测与应用管理)"
-            >
-              <div className="flex items-center justify-center">
-                <Cast size={19} />
-              </div>
-              <span className="text-[11px] font-medium leading-none">设备管理</span>
-            </button>
-
-            {/* 3. 技能广场按钮 */}
-            <button
-              type="button"
-              onClick={() => handleSelectNav("skills")}
-              className={cn(
-                "w-[58px] h-[58px] rounded-2xl flex flex-col items-center justify-center gap-1.5 transition-all cursor-pointer select-none",
-                mainNav === "skills"
-                  ? "bg-white text-slate-900 shadow-[0_2px_12px_rgba(0,0,0,0.04)] dark:bg-white/15 dark:text-white"
-                  : "text-slate-400 hover:text-slate-700 hover:bg-white/40 dark:text-gray-400 dark:hover:text-white"
-              )}
-              title="技能广场 (给 AI 软件一键添加技能)"
-            >
-              <div className="flex items-center justify-center">
-                <Sparkles size={19} />
-              </div>
-              <span className="text-[11px] font-medium leading-none">技能广场</span>
-            </button>
-          </div>
+                  <span aria-hidden="true" className="flex items-center justify-center">{icon}</span>
+                  <span className={cn("text-[11px] leading-none", id === "workspace" ? "font-bold" : "font-medium")}>
+                    {label}
+                  </span>
+                </button>
+              );
+            })}
+          </nav>
 
           {/* 下半部分：用户头像 + 名字 (纵向排列，与上方导航键同尺寸对齐，点击展开个人资产与功能抽屉) */}
           <div className="w-full flex justify-center pb-2">
@@ -670,6 +670,8 @@ function AppContent() {
               <Popover.Trigger asChild>
                 <button
                   type="button"
+                  aria-label={isSvip ? `${sidebarUserLabel}，账户菜单` : undefined}
+                  aria-current={isSvip && mainNav === "account" ? "page" : undefined}
                   className={cn(
                     "w-[58px] py-2 rounded-2xl flex flex-col items-center justify-center gap-1.5 transition-all cursor-pointer select-none outline-none focus-visible:ring-2 focus-visible:ring-sky-500/50",
                     userMenuOpen || mainNav === "account"
@@ -832,6 +834,7 @@ function AppContent() {
                     onSelectGroup={openGroupSelection}
                     configRevision={configRevision}
                     onOpenEnvironmentCheck={() => handleSelectNav("tools")}
+                    onOpenAccount={() => handleSelectNav("account")}
                     onOpenCommunity={hasCommunity ? handleOpenQqGroup : undefined}
                   />
                 </motion.div>
@@ -1074,9 +1077,6 @@ function AppContent() {
           </p>
         </div>
       )}
-
-      {/* ── 右下角版本号与构建时间 ── */}
-      <BuildBadge appVersion={appVersion} />
 
       {/* ── 全局 Toast 通知 ── */}
       <Toaster

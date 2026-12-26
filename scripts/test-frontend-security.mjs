@@ -207,6 +207,8 @@ class Harness {
         if (name.endsWith("/quickConfig")) return load("src/lib/quickConfig.ts");
         if (name.endsWith("/tokenStatus")) return load("src/lib/tokenStatus.ts");
         if (name.endsWith("/groupPricing")) return load("src/lib/groupPricing.ts");
+        if (name.endsWith("/svipSkins")) return load("src/lib/svipSkins.ts");
+        if (name.endsWith("/membership")) return load("src/lib/membership.ts");
         if (name.endsWith("/groupRestrictions")) return load("src/lib/groupRestrictions.ts");
         if (name.endsWith("/quotaDisplay")) return load("src/lib/quotaDisplay.ts");
         if (name.endsWith("/useBoundTokenGroup")) return load("src/lib/useBoundTokenGroup.ts");
@@ -246,7 +248,8 @@ class Harness {
     const lobby = component === "AgentMatrixLobby";
     const updater = component === "useAppUpdater" || component === "ForceUpdateModal";
     // Mounted as they are, without the closure-capturing transformer.
-    const plain = { TerminalTestModal: "src/components/TerminalTestModal.tsx",
+    const plain = { ThemeProvider: "src/components/theme-provider.tsx",
+      TerminalTestModal: "src/components/TerminalTestModal.tsx",
       ClientResetSection: "src/components/views/SettingsView.tsx",
       CursorPanel: "src/components/CursorPanel.tsx",
       AccioWorkPanel: "src/components/AccioWorkPanel.tsx",
@@ -479,7 +482,7 @@ const rawWallet = (extra = {}) => {
 
   const quota_per_unit = 500000;
 
-  const rmb_to_usd_rate = 4.0;
+  const rmb_to_usd_rate = 1.0;
 
   const quota_usd = typeof quota === "number" ? quota / quota_per_unit : 0;
 
@@ -519,7 +522,82 @@ const rawWallet = (extra = {}) => {
 
 
 
-test("wallet cards display USD balances only using 1:4 rate and 500k quota per unit", async () => {
+async function themeHarness() {
+  const env = environment();
+  const root = { dataset: {}, classList: { toggle(name, active) { root[name] = active; } } };
+  const media = { matches: false, addEventListener(_, fn) { this.change = fn; }, removeEventListener() {} };
+  env.window.document = { documentElement: root };
+  env.window.matchMedia = () => media;
+  env.window.localStorage = {
+    getItem: key => env.storage.get(key) ?? null,
+    setItem: (key, value) => env.storage.set(key, value),
+  };
+  env.storage.set("ai-helper-theme", "system");
+  const h = await ready("ThemeProvider", env);
+  const setGroup = group => {
+    env.authContext.wallet = rawWallet({ group });
+    h.render();
+  };
+  return { h, env, root, media, setGroup, theme: () => h.tree.props.value };
+}
+
+test("SVIP follows the signed-in account, restores the base mode and keeps skin choices separate", async () => {
+  const { h, env, root, media, setGroup, theme } = await themeHarness();
+  const { SVIP_SKINS } = h.load("src/lib/svipSkins.ts");
+  assert.ok(new Set(SVIP_SKINS.map(s => s.id)).size >= 6);
+  assert.equal(root.light, true);
+  env.storage.set("ai-helper-theme-svip-1", "invalid");
+  for (const group of [null, "default", "VIP", "SVIP-codex", "not-svip", ""]) {
+    setGroup(group);
+    assert.equal(theme().isSvip, false);
+    assert.equal(root.dataset.svipSkin, undefined);
+  }
+  setGroup("  sVip ");
+  assert.equal(root.dataset.svipSkin, SVIP_SKINS[0].id);
+  assert.equal(root.dark, true);
+  for (const skin of SVIP_SKINS) {
+    theme().setSkin(skin); h.flush();
+    assert.equal(root.dataset.svipSkin, skin.id);
+  }
+  assert.equal(env.storage.get("ai-helper-theme"), "system");
+  env.changeAuth(null); h.render();
+  assert.equal(root.light, true);
+  assert.equal(root.dataset.svipSkin, undefined);
+  media.matches = true; media.change(); h.flush();
+  assert.equal(root.dark, true);
+  env.changeAuth(2); setGroup("svip");
+  assert.equal(root.dataset.svipSkin, SVIP_SKINS[0].id);
+  env.changeAuth(1); setGroup("svip");
+  assert.equal(root.dataset.svipSkin, SVIP_SKINS.at(-1).id);
+  theme().setTheme("light"); h.flush();
+  setGroup("SVIP");
+  assert.equal(root.light, true);
+  assert.equal(root.dataset.svipSkin, undefined);
+  env.changeAuth(1); setGroup("SVIP");
+  assert.equal(root.dataset.svipSkin, SVIP_SKINS.at(-1).id);
+  setGroup("default");
+  assert.equal(root.light, true);
+  assert.equal(root.dataset.svipSkin, undefined);
+});
+
+test("member wallet labels SVIP separately and never applies an additional discount to points", async () => {
+  const env = environment();
+  env.authContext.wallet = rawWallet({ group: "svip", quota: 500000 });
+  const h = await ready("PersonalCenterPanel", env);
+  assert.match(textOf(h.tree), /SVIP 会员/);
+  assert.match(textOf(h.tree), /你已享有 SVIP/);
+  assert.match(textOf(h.tree), /\$1\.0000/);
+  const mock = h.load("src/lib/api.ts");
+  const wallet = await mock.getUserWallet();
+  assert.equal(wallet.rmb_to_usd_rate, 1);
+  assert.equal(wallet.quota_usd, wallet.quota_cny);
+  assert.equal(wallet.used_quota_usd, wallet.used_quota_cny);
+  env.authContext.wallet = rawWallet({ group: "SVIP-codex" }); h.render();
+  assert.match(textOf(h.tree), /标准用户/);
+  assert.doesNotMatch(textOf(h.tree), /你已享有 SVIP/);
+});
+
+test("wallet cards display USD balances only using 1:1 rate and 500k quota per unit", async () => {
 
   for (const component of ["AccountBalanceCard", "PersonalCenterPanel"]) {
 
@@ -533,11 +611,11 @@ test("wallet cards display USD balances only using 1:4 rate and 500k quota per u
 
       quota_usd: 163638029 / 500000,
 
-      quota_cny: (163638029 / 500000) / 4,
+      quota_cny: 163638029 / 500000,
 
       used_quota_usd: 380572158 / 500000,
 
-      used_quota_cny: (380572158 / 500000) / 4,
+      used_quota_cny: 380572158 / 500000,
 
       request_count: 22649,
 
@@ -551,13 +629,29 @@ test("wallet cards display USD balances only using 1:4 rate and 500k quota per u
 
     // 余额只显示美元，不显示人民币换算金额
     assert.ok(!text.includes("≈ ¥") && !text.includes("= ¥"), `${component} should not display a CNY amount`);
-    assert.ok(!text.includes("81.82"), `${component} should not display the CNY balance`);
+    if (component === "PersonalCenterPanel") assert.match(text, /¥1 = \$1 额度.*500,000 点/);
 
   }
 
 });
 
 
+
+test("an unconfirmed wallet never looks like zero or a full quota pool", async () => {
+  for (const component of ["PersonalCenterPanel", "AccountBalanceCard"]) {
+    const env = environment();
+    env.authContext.wallet = null;
+    env.authContext.walletError = "offline";
+    const h = await ready(component, env);
+    assert.match(textOf(h.tree), /余额未确认/);
+    assert.doesNotMatch(textOf(h.tree), /\$0\.0000|100\.0%|标准用户/);
+    env.authContext.wallet = rawWallet({ quota_usd: 0, used_quota_usd: 0 });
+    env.authContext.walletError = null;
+    h.render();
+    assert.match(textOf(h.tree), /\$0\.0000/);
+    assert.doesNotMatch(textOf(h.tree), /100\.0%/);
+  }
+});
 
 test("wallet balance copy copies USD amount to clipboard", async () => {
 
@@ -613,7 +707,7 @@ test("failed wallet refresh clears unknown balance and cannot announce successfu
   assert.ok(provider.capture.walletError.includes("unavailable"));
 });
 
-test("usage logs show cost in USD and CNY at 1:4 rate and 500k points per USD", async () => {
+test("usage logs show cost in USD and CNY at 1:1 rate and 500k points per USD", async () => {
 
   const env = environment();
 
@@ -621,7 +715,11 @@ test("usage logs show cost in USD and CNY at 1:4 rate and 500k points per USD", 
 
     quota: 1250, prompt_tokens: 1, completion_tokens: 2, use_time: 1 };
 
-  env.impl.getUserUsageLogs = () => ({ items: [log], total: 1, page: 1, page_size: 20 });
+  const cutoffs = [];
+  env.impl.getUserUsageLogs = (params) => {
+    cutoffs.push(params.end_timestamp);
+    return { items: [log], total: 1, page: 1, page_size: 20 };
+  };
 
   const h = await ready("UsageLogsPanel", env);
 
@@ -629,7 +727,14 @@ test("usage logs show cost in USD and CNY at 1:4 rate and 500k points per USD", 
 
   assert.ok(text.includes("0.0025"), "Did not show USD cost for 1250 points");
 
-  assert.ok(text.includes("0.0006"), "Did not show CNY cost");
+  assert.match(text, /¥0\.0025/);
+  assert.match(text, /¥1 = \$1/);
+  assert.ok(!text.includes("0.0006"));
+  assert.match(text, /导出本页（\s*1\s*条）/);
+  env.advance(60_000);
+  await findByTitle(h.tree, "刷新日志").props.onClick();
+  await settle(h);
+  assert.equal(cutoffs.at(-1), cutoffs[0] + 60);
 
 });
 
@@ -647,6 +752,21 @@ test("shared pricing rejects missing/invalid/expired/future rates and requires h
   assert.ok(getGroupSwitchError(valid, "target", false, 100));
   assert.equal(getGroupSwitchError(valid, "target", true, 100), null);
   assert.equal(getValidGroupRatio(createGroupPricing({ ...pricing(), success: false }, 100), "target", 100), null);
+});
+
+test("only the wallet SVIP group can override base rates, independent of cached pricing identity", async () => {
+  const { createGroupPricing, getValidGroupRatio } = (await ready("TokenSelectModal")).groupPricing;
+  const rates = { ...pricing(3), user_group: "svip", svip_group_ratio: { target: 0.7, exclusive: 0.5 } };
+  for (const group of [undefined, null, "default", "vip", "SVIP-codex"]) {
+    const snapshot = createGroupPricing(rates, 100, group);
+    assert.equal(getValidGroupRatio(snapshot, "target", 100), 3);
+    assert.equal(getValidGroupRatio(snapshot, "exclusive", 100), null);
+  }
+  const member = createGroupPricing({ ...rates, user_group: "default" }, 100, " SVip ");
+  assert.equal(getValidGroupRatio(member, "target", 100), 0.7);
+  assert.equal(getValidGroupRatio(member, "default", 100), 1);
+  const invalid = createGroupPricing({ ...rates, svip_group_ratio: { target: -1 } }, 100, "svip");
+  assert.equal(getValidGroupRatio(invalid, "target", 100), null);
 });
 
 test("token list late success/error cannot refill a closed window or overwrite a newer request", async () => {
@@ -788,6 +908,38 @@ async function monitorEditor(env = environment()) {
   await h.capture.handleInitiateSwitchGroup("target"); await settle(h);
   return h;
 }
+
+test("wallet changes reprice both editors locally, reset consent and stop stale submissions", async () => {
+  for (const openEditor of [monitorEditor, tokenEditor]) {
+    const env = environment();
+    env.impl.getPricingData = () => ({ ...pricing(3), user_group: "svip", svip_group_ratio: { target: 0.7 } });
+    const h = await openEditor(env);
+    const submit = () => (h.capture.handleConfirmSwitchGroup ?? h.capture.handleSaveTokenGroup)();
+    const loadedAt = h.capture.pricingInfo.loadedAt;
+    const reads = env.count("getPricingData");
+    assert.equal(h.capture.pricingInfo.groupRatio.target, 3);
+    await assert.rejects(submit(), /高倍率/);
+    if (openEditor === monitorEditor) h.capture.setSwitchModalState(s => ({ ...s, ackHighRatio: true }));
+    else h.capture.setRateConfirmed(true);
+    h.flush();
+    env.now += 1000;
+    env.authContext.wallet = rawWallet({ group: "svip" });
+    h.render();
+    assert.equal(h.capture.pricingInfo.groupRatio.target, 0.7);
+    assert.equal(h.capture.pricingInfo.loadedAt, loadedAt);
+    const wait = deferred();
+    env.impl.getUserAvailableGroups = () => wait.promise;
+    const pending = submit();
+    env.authContext.wallet = rawWallet({ group: "default" });
+    h.render();
+    wait.resolve(["target"]);
+    await assert.rejects(pending, /费率已变化/);
+    await assert.rejects(submit(), /高倍率/);
+    assert.equal(env.count("getPricingData"), reads);
+    assert.equal(env.count("updateUserTokenGroup"), 0);
+    h.unmount();
+  }
+});
 
 function monitorBindingEnvironment() {
   const env = environment();
@@ -2043,6 +2195,25 @@ async function finishGroupChecks(h) {
   await settle(h);
 }
 
+test("picker uses the latest wallet for late pricing and never grants a group from a discount", async () => {
+  const env = environment(), wait = deferred();
+  env.impl.getPricingData = () => wait.promise;
+  const h = await groupPicker(env, ["workbuddy"]);
+  env.authContext.wallet = rawWallet({ group: "svip" });
+  h.render();
+  wait.resolve({ ...pricing(3), svip_group_ratio: { target: 0.7, exclusive: 0.5 } });
+  await settle(h);
+  assert.match(textOf(h.tree), /target3×SVIP 0\.7×/);
+  assert.doesNotMatch(textOf(h.tree), /exclusive/);
+  env.authContext.wallet = null;
+  h.render();
+  assert.match(textOf(h.tree), /target3×/);
+  assert.doesNotMatch(textOf(h.tree), /SVIP 0\.7×/);
+  assert.equal(env.count("getPricingData"), 1);
+  assert.equal(env.count("getUserAvailableGroups"), 1);
+  h.unmount();
+});
+
 test("picker shows only authorized compatible groups and does nothing until a row is chosen", async () => {
   const env = environment();
   env.impl.getUserAvailableGroups = () => ["target", "auto", "target", "  ", "Claude code Max【DR】", "private"];
@@ -2351,6 +2522,47 @@ test("a running Cursor connection on a different port still needs attention on t
     current_bridge_target: "http://127.0.0.1:8969" });
   const cards = await lobbyCards({ detected: ["cursor"], configs: { cursor: written }, env });
   assert.equal(cards["cursor-ide"].attention.actionLabel, "重试连接");
+});
+
+test("SVIP home shows six clients even with more apps collapsed and batches only installed targets", async () => {
+  const env = environment();
+  env.authContext.wallet = rawWallet({ group: " SvIp " });
+  env.storage.set("ai_helper_more_apps_expanded", "false");
+  const lobby = await mountLobby({
+    env, detected: ["workbuddy", "claude_desktop", "codex", "chatgpt", "cursor"],
+    configs: { workbuddy: written, claude: written },
+  });
+  assert.equal(lobby.nodes("AgentCard").length, 6);
+  assert.equal(lobby.card("workbuddy-app").detection, "present");
+  assert.equal(lobby.card("workbuddy-app").agent.status, "installed");
+  assert.equal(lobby.card("claude-cli").detection, "missing");
+  assert.equal(lobby.card("cursor-ide").detection, "present");
+  assert.equal(lobby.card("cursor-ide").agent.status, "unconfigured");
+  const button = findButton(lobby.h.tree, "一键配置所有软件");
+  assert.equal(button.props.disabled, false);
+  button.props.onClick(); await settle(lobby.h);
+  assert.deepEqual([...lobby.nodes("InitializationModal")[0].props.targets].sort(),
+    ["chatgpt", "cursor", "workbuddy"]);
+  lobby.h.unmount();
+});
+
+test("SVIP home distinguishes failed detection from an empty scan and recovers on recheck", async () => {
+  const env = environment();
+  env.authContext.wallet = rawWallet({ group: "svip" });
+  const lobby = await mountLobby({ env });
+  const batch = () => findButton(lobby.h.tree, "一键配置所有软件");
+  assert.equal(lobby.card("workbuddy-app").detection, "missing");
+  assert.equal(batch().props.disabled, true);
+  const scan = env.api.detectAllAppPaths;
+  env.api.detectAllAppPaths = async () => { throw Error("unavailable"); };
+  lobby.card("workbuddy-app").onRecheck(); await settle(lobby.h);
+  assert.equal(lobby.card("workbuddy-app").detection, "unknown");
+  assert.equal(batch().props.disabled, true);
+  env.api.detectAllAppPaths = async () => (await scan()).map(info => ({ ...info, exists: info.app_type === "workbuddy" }));
+  lobby.card("workbuddy-app").onRecheck(); await settle(lobby.h);
+  assert.equal(lobby.card("workbuddy-app").detection, "present");
+  assert.equal(batch().props.disabled, false);
+  lobby.h.unmount();
 });
 
 test("batch uses the same picker for each installed client, with WorkBuddy replacement disclosed", async () => {
