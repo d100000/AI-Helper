@@ -220,6 +220,7 @@ class Harness {
         if (name.endsWith("/useAvatar")) return { AVATAR_ACCEPT: "image/*",
           useAvatar: () => ({ avatar: null, uploadAvatar: async () => {}, removeAvatar() {} }) };
         if (name.endsWith("/quickConfig")) return load("src/lib/quickConfig.ts");
+        if (name.endsWith("/modelSelection")) return load("src/lib/modelSelection.ts");
         if (name.endsWith("/tokenStatus")) return load("src/lib/tokenStatus.ts");
         if (name.endsWith("/groupPricing")) return load("src/lib/groupPricing.ts");
         if (name.endsWith("/svipSkins")) return load("src/lib/svipSkins.ts");

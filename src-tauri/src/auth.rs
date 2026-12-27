@@ -3268,8 +3268,13 @@ fn quick_destination(target: &str) -> String {
 /// 这里不能保留旧模型：API Key 已切换到专属分组后，旧模型可能不在该分组的
 /// 可用渠道中，最终会出现 `model_not_found`，形成“Key 已切换但模型未切换”的
 /// 半配置状态。
-const DEFAULT_CLAUDE_MODEL: &str = "claude-sonnet-5-5";
-pub(crate) const DEFAULT_CODEX_MODEL: &str = "gpt-5.6-sol";
+pub(crate) const DEFAULT_CLAUDE_MODEL: &str = "claude-sonnet-5-5";
+pub(crate) const DEFAULT_CODEX_MODEL: &str =
+    if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        "gpt-6.3-astra"
+    } else {
+        "gpt-5.6-sol"
+    };
 const DEFAULT_DOMESTIC_MODEL: &str = "glm-5.3";
 
 fn default_model_for_target(target: &str) -> Option<&'static str> {

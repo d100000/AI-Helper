@@ -31,7 +31,7 @@
 
 **Bob AI Helper（应用内显示为 AI Helper）是一款 MIT 开源的免费桌面工具。** 登录 Bob API 后，为已安装的客户端选一个分组，AI Helper 会读取可用模型、写入设置并复核本地配置。Cursor 和 Accio Work 使用内置的本地 Bridge。DeepSeek Harness 按协议自动分配 Claude、GPT 和国产模型。
 
-- **当前版本**：<!--ver-->v1.0.94<!--/ver-->（<!--date-->2026-12-22<!--/date-->）
+- **上游基础版本** <!--ver-->v1.0.97<!--/ver-->（<!--date-->2026-12-27<!--/date-->）
 - **支持平台**：Windows 10 / 11 x64（需要 Microsoft Edge WebView2 Runtime）；macOS 11+，仅支持 Apple 芯片
 - **许可与费用**：MIT 开源，客户端免费；模型调用按 Bob API 的用量计费
 - **技术栈**：Tauri 2、Rust、React、TypeScript
@@ -83,7 +83,7 @@
 
 ## 下载与安装
 
-上游最新稳定版本 **<!--ver-->v1.0.94<!--/ver-->**。本仓库的 Mac 安装包单独发布，实际版本以 Mac 发布页为准。
+上游基础版本为 **<!--ver-->v1.0.97<!--/ver-->**。本仓库单独发布 Apple 芯片 Mac 安装包，实际版本以 Mac 发布页为准。
 
 | 平台 | 安装包 | 镜像 | GitHub 下载 |
 | --- | --- | --- | --- |
@@ -149,12 +149,12 @@ AI Helper 从当前账号读取可用分组，过滤不支持目标软件的分�
 
 点击分组后，AI Helper 重新检查权限，优先复用这款软件在该组绑定的可用密钥，其次复用组内其他可用密钥。确认该组没有密钥时才尝试创建。组内密钥全部失效、账号权限不明、目录不完整或没有兼容模型时，停止写入并保留原配置。
 
-新配置固定使用 `https://api.bob-api.com`，根据客户端协议补齐路径。AI Helper 自动获取密钥可用的对话模型，优先匹配下表的推荐项。推荐项不在目录中时，从该组可用的兼容模型中选择。
+新配置固定使用 `https://api.bob-api.com`，根据客户端协议补齐路径。Apple 芯片 Mac 版会先查找分组目录中可用的指定模型和下表的推荐项。都不可用时，按客户端偏好、稳定性和版本选择兼容模型，优先选择常规对话模型，避免误选 `codex-auto-review` 等辅助模型。
 
 | Agent | 推荐模型 |
 | --- | --- |
 | Claude Code / Cursor | `claude-sonnet-5-5` |
-| ChatGPT / Codex CLI | `gpt-5.6-sol` |
+| ChatGPT / Codex CLI | `gpt-6.3-astra` |
 | WorkBuddy / Accio Work | `glm-5.3` |
 | DeepSeek Harness | 写入该密钥下的可对话模型，优先选择 `deepseek-v4.1-flash` |
 
@@ -250,6 +250,7 @@ AI Helper 会修改本地 Agent 配置，因此写入和凭据流向是项目的
 
 | 版本                                     | 日期       | 重点                                                                         |
 | ---------------------------------------- | ---------- | ---------------------------------------------------------------------------- |
+| [上游 v1.0.97](https://github.com/TF49/AI-Helper/blob/7cc54611b630ae634c40c82778ea7462626cccb2/docs/releases/v1.0.97.md) | 2026-12-27 | Apple 芯片 Mac 版同步六款软件的默认选模逻辑和 DeepSeek Harness 分协议测试 |
 | [v1.0.94](./docs/releases/v1.0.94.md) | 2026-12-22 | 上游新增公告中心、离线查看和分平台发布 |
 | [v1.0.93](./docs/releases/v1.0.93.md) | 2026-12-22 | 账号密钥使用官方节点，macOS 从登录钥匙串恢复 ChatGPT 配置 |
 | [v1.0.88-macos.7](./docs/releases/v1.0.88-macos.7.md) | 2026-11-29 | 本仓库的 Apple 芯片版支持自动更新和签名验证 |

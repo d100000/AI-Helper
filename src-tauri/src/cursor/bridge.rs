@@ -241,6 +241,12 @@ fn with_selected_model(selected: &str, mut models: Vec<String>) -> Vec<String> {
     ordered
 }
 
+const FALLBACK_MODEL: &str = if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+    crate::auth::DEFAULT_CLAUDE_MODEL
+} else {
+    "gpt-5.6-sol"
+};
+
 fn default_model_from_available(configured: &str, models: &[String]) -> String {
     let configured = configured.trim();
     if !configured.is_empty() && models.iter().any(|model| model.trim() == configured) {
@@ -253,7 +259,7 @@ fn default_model_from_available(configured: &str, models: &[String]) -> String {
             (!trimmed.is_empty()).then(|| trimmed.to_string())
         })
         .or_else(|| (!configured.is_empty()).then(|| configured.to_string()))
-        .unwrap_or_else(|| "gpt-5.6-sol".to_string())
+        .unwrap_or_else(|| FALLBACK_MODEL.to_string())
 }
 
 pub async fn load_key_model_ids(config: &crate::cursor::config::CursorConfig) -> Vec<String> {
@@ -300,7 +306,7 @@ pub async fn load_key_model_ids(config: &crate::cursor::config::CursorConfig) ->
     } else if !config.custom_models.is_empty() {
         config.custom_models.clone()
     } else {
-        vec!["gpt-5.6-sol".to_string()]
+        vec![FALLBACK_MODEL.to_string()]
     }
 }
 
@@ -3428,6 +3434,16 @@ mod tests {
             vec!["gpt-5.6-sol".into(), "claude-sonnet-5-5".into()],
         );
         assert_eq!(models, ["gpt-5.6-sol", "claude-sonnet-5-5"]);
+    }
+
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    #[test]
+    fn arm_mac_defaults_match_quick_setup_without_overriding_a_configured_model() {
+        let config = crate::cursor::config::CursorConfig::default();
+        assert_eq!(config.model, "claude-sonnet-5-5");
+        assert_eq!(default_model_from_available("", &[]), config.model);
+        assert_eq!(default_model_from_available("custom", &[]), "custom");
+        assert_eq!(crate::auth::DEFAULT_CODEX_MODEL, "gpt-6.3-astra");
     }
 
     #[test]

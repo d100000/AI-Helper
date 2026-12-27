@@ -29,7 +29,11 @@ fn default_base_url() -> String {
 }
 
 fn default_model() -> String {
-    "glm-5.3".to_string()
+    if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        crate::auth::DEFAULT_CLAUDE_MODEL.to_string()
+    } else {
+        "glm-5.3".to_string()
+    }
 }
 
 fn default_bridge_port() -> u16 {

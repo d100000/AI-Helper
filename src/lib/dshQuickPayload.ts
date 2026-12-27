@@ -7,6 +7,8 @@ import {
   testWorkbuddyStream,
 } from "./api";
 import { accountGateway } from "../types";
+import { pickDefaultModel } from "./modelSelection";
+import { isAppleSiliconMacBuild } from "./platform";
 import type {
   ApiTestResult,
   DshRouteKind,
@@ -146,7 +148,9 @@ export async function buildDshQuickPayload(
   if (!isCurrent()) throw new Error("已取消");
   const models = checkedChatModels(fetched);
   const preferred = model.trim();
-  const chosen = models.includes(preferred) ? preferred : models[0];
+  const chosen = isAppleSiliconMacBuild
+    ? pickDefaultModel("dsh", models, preferred, DSH_QUICK_MODEL)
+    : models.includes(preferred) ? preferred : models[0];
   // 默认模型排在首位，DeepSeek Harness 的模型列表按此顺序展示
   const ordered = [chosen, ...models.filter((m) => m !== chosen)];
 
@@ -244,10 +248,12 @@ export async function runDshConnectivityTests(
   let last: ApiTestResult = { success: false, message: "未执行测试" };
   for (const kind of kinds) {
     const models = classified.filter((c) => c.kind === kind).map((c) => c.model);
-    const model =
-      models.find((m) => m === payload.default_model) ??
-      models.find((m) => m === DSH_QUICK_MODEL) ??
-      models[0];
+    const target = kind === "claude" ? "claude" : kind === "codex" ? "chatgpt" : "dsh";
+    const model = isAppleSiliconMacBuild
+      ? pickDefaultModel(target, models, payload.default_model, DSH_QUICK_MODEL)
+      : models.find((m) => m === payload.default_model) ??
+        models.find((m) => m === DSH_QUICK_MODEL) ??
+        models[0];
     last = await testRoute(kind, model);
     if (!isCurrent()) return cancelled;
     if (!last.success) {

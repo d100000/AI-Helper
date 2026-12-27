@@ -1,3 +1,5 @@
+import { isAppleSiliconMacBuild } from "./lib/platform";
+
 export interface AgentConfig {
   requires_key_migration?: boolean;
   requires_login_repair?: boolean;
@@ -141,12 +143,10 @@ export function hasManagedCodexConfig(cfg: AgentConfig | null): boolean {
   }
 }
 
-export const CODEX_MODEL_SUGGESTIONS = [
-  "gpt-5.2-codex",
-  "gpt-5.1-codex",
-  "gpt-5-codex",
-  "gpt-4.1",
-] as const;
+export const DEFAULT_CODEX_MODEL = isAppleSiliconMacBuild ? "gpt-6.3-astra" : "gpt-5.6-sol";
+export const CODEX_MODEL_SUGGESTIONS = isAppleSiliconMacBuild
+  ? [DEFAULT_CODEX_MODEL, "gpt-6.2-sol", "gpt-5.2-codex", "gpt-4.1"] as const
+  : ["gpt-5.2-codex", "gpt-5.1-codex", "gpt-5-codex", "gpt-4.1"] as const;
 
 export const CLAUDE_MODEL_SUGGESTIONS = [
   "claude-sonnet-5-5",
@@ -156,8 +156,7 @@ export const CLAUDE_MODEL_SUGGESTIONS = [
 ] as const;
 
 export const WORKBUDDY_MODEL_SUGGESTIONS = [
-  "gpt-6.1-sol",
-  "gpt-5.6-sol",
+  ...(isAppleSiliconMacBuild ? [DEFAULT_CODEX_MODEL, "gpt-6.1-sol"] : ["gpt-6.1-sol", "gpt-5.6-sol"]),
   "gpt-4o",
   "gpt-4o-mini",
   "o1",
@@ -166,6 +165,7 @@ export const WORKBUDDY_MODEL_SUGGESTIONS = [
 ] as const;
 
 export const ACCIO_MODEL_SUGGESTIONS = [
+  ...(isAppleSiliconMacBuild ? [DEFAULT_CODEX_MODEL] : []),
   "gpt-6.1-sol",
   "claude-3-7-sonnet",
   "claude-3-5-sonnet",

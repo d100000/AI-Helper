@@ -29,7 +29,7 @@ English | [简体中文](./README_ZH.md)
 
 **Bob AI Helper** (shown in the app as "AI Helper") is a free, MIT-licensed desktop app for Windows and macOS that sets the API endpoint, API key and model for your AI coding clients from one place. It detects installed clients, writes their local settings, verifies the saved configuration, and launches or restarts the client. Cursor and Accio Work reach third-party models through a built-in local bridge; DeepSeek Harness gets one API key split across Claude, GPT and Chinese-model routes by protocol.
 
-- **Current version:** <!--ver-->v1.0.94<!--/ver--> (<!--date-->2026-12-22<!--/date-->)
+- **Upstream base version** <!--ver-->v1.0.97<!--/ver--> (<!--date-->2026-12-27<!--/date-->)
 - **Platforms:** Windows 10/11 x64 (requires Microsoft Edge WebView2 Runtime); macOS 11+ on Apple silicon only
 - **License:** MIT. The app is free; model usage is billed by Bob API.
 - **Built with:** Tauri 2, Rust, React, TypeScript
@@ -69,7 +69,7 @@ English | [简体中文](./README_ZH.md)
 
 ## Download
 
-Latest upstream release: **<!--ver-->v1.0.94<!--/ver-->**. This repository publishes Mac builds separately. Check the Mac releases page for the available version.
+This branch is based on upstream **<!--ver-->v1.0.97<!--/ver-->**. This repository publishes Apple silicon builds separately. Check the Mac releases page for the available version.
 
 | Platform | Package | Mirror | GitHub downloads |
 | --- | --- | --- | --- |
@@ -119,7 +119,7 @@ The PKG installs to `~/Applications` and has no Apple notarization. If Gatekeepe
 ## Key features
 
 - **Group selection.** The picker loads the groups your account can use with the selected clients. Choosing a group checks access again, reuses an active key or creates one if the group has no keys, and retrieves the available chat models from `https://api.bob-api.com`.
-- **Model selection.** AI Helper chooses compatible models from the group. It stops before writing if the list is incomplete or has no suitable model. DeepSeek Harness routes the available models by protocol.
+- **Model selection.** On Apple silicon, AI Helper looks for your preferred model and then the recommended model in the group's catalog. ChatGPT and Codex CLI default to `gpt-6.3-astra` when available. Otherwise AI Helper ranks compatible models by client preference, stability and version, preferring chat models over tools such as `codex-auto-review`. It stops before writing if the list is incomplete or has no suitable model. DeepSeek Harness routes the available models by protocol.
 - **WorkBuddy custom models.** AI Helper backs up the current configuration and replaces the entire custom list, including entries from other providers. Use local management to edit just one existing model.
 - **Automatic verification.** Two consecutive reads must match the intended settings within three attempts. Checks include the endpoint, key, models and any needed routes or local bridges. No chat request is sent. Retrying a partial batch only updates the clients that failed.
 
@@ -197,6 +197,7 @@ A group (分组) organizes API keys and determines which models they can access.
 
 | Version | Date | Highlights |
 | --- | --- | --- |
+| [Upstream v1.0.97](https://github.com/TF49/AI-Helper/blob/7cc54611b630ae634c40c82778ea7462626cccb2/docs/releases/v1.0.97.md) | 2026-12-27 | Model ranking for six clients and per-protocol DeepSeek Harness checks on Apple silicon |
 | [v1.0.94](./docs/releases/v1.0.94.md) | 2026-12-22 | Upstream announcement center, offline reading and platform targeting |
 | [v1.0.93](./docs/releases/v1.0.93.md) | 2026-12-22 | Official gateway for account keys and macOS Keychain restoration at login |
 | [v1.0.88-macos.7](./docs/releases/v1.0.88-macos.7.md) | 2026-11-29 | Automatic updates and signature verification for this repository's Apple Silicon app |
