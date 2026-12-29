@@ -917,9 +917,66 @@ const ALLOWED_SYSTEM_URI_OPS: &[(&str, &str)] = &[
     ("chatgpt_web", CHATGPT_DOWNLOAD_PAGE),
 ];
 
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+fn mac_reveal_target(path: &Path) -> Result<&Path, String> {
+    if path.symlink_metadata().is_ok() {
+        return Ok(path);
+    }
+    path.parent()
+        .filter(|dir| dir.is_dir())
+        .ok_or_else(|| "无法定位配置文件夹".into())
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+fn mac_permission_command(id: &str) -> Result<std::process::Command, String> {
+    let mut open = std::process::Command::new("/usr/bin/open");
+    match id {
+        "mac_files_folders" => open.arg(
+            "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_FilesAndFolders",
+        ),
+        "mac_login_items" => open.arg("x-apple.systempreferences:com.apple.LoginItems-Settings.extension"),
+        "mac_app_management" => open.arg(
+            "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_AppBundles",
+        ),
+        "mac_keychain_access" => open.args(["-b", "com.apple.keychainaccess"]),
+        "mac_applications" => open.arg("/Applications"),
+        "mac_launch_agents" | "mac_helper_directory" => {
+            let home = dirs::home_dir().ok_or("无法获取用户主目录")?;
+            let directory = if id == "mac_launch_agents" { "Library/LaunchAgents" } else { ".ai-helper" };
+            open.arg("-R").arg(home.join(directory))
+        }
+        _ => {
+            // Only reveal the client's own path. Never launch a configuration file
+            // or accept a path, bundle ID or URL from the webview.
+            let path = match id {
+                "mac_reveal_codex" => crate::codex::codex_config_path(),
+                "mac_reveal_claude" => crate::claude::claude_config_path(),
+                "mac_reveal_workbuddy" => crate::workbuddy::workbuddy_primary_config_path(),
+                "mac_reveal_accio" => crate::accio::get_accio_config_path(),
+                "mac_reveal_cursor" => crate::cursor::get_cursor_config_path(),
+                "mac_reveal_dsh" => crate::deepseek_harness::dsh_home()
+                    .map(|home| home.join("profiles/desktop/cordis.patch.yml")),
+                _ => return Err("未授权的系统 URI".into()),
+            }
+            .map_err(|_| "无法确定配置文件位置")?;
+            // Custom WorkBuddy and DSH directories may be relative.
+            let path = std::path::absolute(path).map_err(|_| "无法确定配置文件位置")?;
+            open.arg("-R").arg(mac_reveal_target(&path)?)
+        }
+    };
+    Ok(open)
+}
+
 /// 调起系统特定 URI 协议（仅固定操作 ID）
 pub fn open_system_uri(uri_id: String) -> Result<(), String> {
     let trimmed = uri_id.trim();
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    if trimmed.starts_with("mac_") {
+        return match mac_permission_command(trimmed)?.output() {
+            Ok(output) if output.status.success() => Ok(()),
+            _ => Err("无法打开对应的系统页面或配置位置".into()),
+        };
+    }
     let resolved = ALLOWED_SYSTEM_URI_OPS
         .iter()
         .find(|(id, _)| *id == trimmed)
@@ -932,6 +989,60 @@ pub fn open_system_uri(uri_id: String) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    #[test]
+    fn mac_permissions_only_allow_fixed_destinations() {
+        for (id, target) in [
+            ("mac_files_folders", "Privacy_FilesAndFolders"),
+            ("mac_login_items", "LoginItems-Settings.extension"),
+            ("mac_app_management", "Privacy_AppBundles"),
+        ] {
+            let cmd = mac_permission_command(id).unwrap();
+            assert_eq!(cmd.get_program(), "/usr/bin/open");
+            let args: Vec<_> = cmd.get_args().collect();
+            assert_eq!(args.len(), 1);
+            let url = args[0].to_str().unwrap();
+            assert!(
+                url.starts_with("x-apple.systempreferences:com.apple.") && url.ends_with(target)
+            );
+        }
+        let keychain = mac_permission_command("mac_keychain_access").unwrap();
+        assert!(keychain.get_args().eq(["-b", "com.apple.keychainaccess"]));
+        let applications = mac_permission_command("mac_applications").unwrap();
+        assert!(applications.get_args().eq(["/Applications"]));
+        let agents = mac_permission_command("mac_launch_agents").unwrap();
+        let args: Vec<_> = agents.get_args().collect();
+        assert_eq!(args[0], "-R");
+        assert!(Path::new(args[1]).ends_with("Library/LaunchAgents"));
+        for id in [
+            "mac_reveal_../../etc",
+            "mac_reveal_codex -a Terminal",
+            "mac_keychain_access:other",
+            "mac_files_folders?Privacy_AllFiles",
+            "x-apple.systempreferences:com.apple.LoginItems-Settings.extension",
+        ] {
+            assert!(mac_permission_command(id).is_err());
+        }
+    }
+
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    #[test]
+    fn mac_reveal_selects_config_or_its_directory_in_finder() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        assert_eq!(mac_reveal_target(&path).unwrap(), dir.path());
+        std::fs::write(&path, b"").unwrap();
+        assert_eq!(mac_reveal_target(&path).unwrap(), path);
+        assert!(mac_reveal_target(&dir.path().join("absent/config")).is_err());
+
+        // Codex also uses an isolated temporary directory under cfg(test).
+        let cmd = mac_permission_command("mac_reveal_codex").unwrap();
+        let args: Vec<_> = cmd.get_args().collect();
+        assert_eq!(args.len(), 2);
+        assert_eq!(args[0], "-R");
+        assert!(Path::new(args[1]).is_absolute());
+    }
 
     #[test]
     fn installer_urls_must_be_https_official_hosts() {

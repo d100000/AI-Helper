@@ -9,6 +9,7 @@ import {
 import { accountGateway } from "../types";
 import { pickDefaultModel } from "./modelSelection";
 import { isAppleSiliconMacBuild } from "./platform";
+import { configIssue } from "./configIssue";
 import type {
   ApiTestResult,
   DshRouteKind,
@@ -132,9 +133,15 @@ export async function buildDshQuickPayload(
   isCurrent: () => boolean = () => true,
 ): Promise<DshQuickPayload> {
   const key = apiKey.trim();
-  const config = await getDshConfig();
+  const config = await getDshConfig().catch(error => {
+    const issue = configIssue(error);
+    if (issue) throw issue;
+    throw error;
+  });
   if (!isCurrent()) throw new Error("已取消");
   if (config.read_error) {
+    const issue = configIssue(config.read_error);
+    if (issue) throw issue;
     throw new ModelCatalogAccessError("无法读取 DeepSeek Harness 原配置，请检查本地配置后重试。");
   }
   const url = DSH_QUICK_URL;

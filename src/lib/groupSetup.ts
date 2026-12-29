@@ -9,6 +9,7 @@ import { resolveWorkbuddyQuickModels, syncWorkbuddyQuickModels, workbuddyQuickPa
 import { ConfigVerificationError, verifyQuickConfig } from "./verifyQuickConfig";
 import { warnEnvConflicts } from "./envConflicts";
 import { isAppleSiliconMacBuild } from "./platform";
+import { configIssue, supportsConfigHelp, LocalConfigError, type ConfigIssue } from "./configIssue";
 import { rememberTokenKeyFingerprint } from "./tokenKeyFingerprint";
 
 export const PRODUCT_NAMES: Record<QuickTarget, string> = {
@@ -20,6 +21,8 @@ export type ProductResult = {
   target: QuickTarget;
   ok: boolean;
   message: string;
+  issue?: ConfigIssue;
+  detail?: string;
 };
 
 export function detectedTargets(paths: { app_type: string; exists: boolean }[]): QuickTarget[] {
@@ -28,28 +31,45 @@ export function detectedTargets(paths: { app_type: string; exists: boolean }[]):
     installed.has(target) || (target === "chatgpt" && installed.has("codex")));
 }
 
-type Phase = "key" | "models" | "local" | "write" | "connect" | "verify";
+type Phase = "key" | "models" | "local" | "write" | "connect" | "patch" | "verify";
 const phases: Record<Phase, string> = {
   key: "正在核对分组权限", models: "正在读取分组模型", local: "正在读取本地设置",
-  write: "正在写入配置", connect: "正在连接本地服务", verify: "正在复核本地配置",
+  write: "正在写入配置", connect: "正在连接本地服务", patch: "正在接入 Cursor", verify: "正在复核本地配置",
 };
 
-function failureMessage(phase: Phase, error: unknown) {
-  if (error instanceof QuickKeyError || error instanceof ModelCatalogAccessError || error instanceof ConfigVerificationError) return error.message;
-  const raw = error instanceof Error ? error.message : String(error);
-  if (/permission denied|权限不足|不可写|只读|operation not permitted|read-only/i.test(raw)) {
-    return "无法访问配置文件，请检查本机文件权限后重试";
-  }
-  if (/钥匙串|keychain/i.test(raw)) return "无法确认钥匙串中的凭据，请检查系统授权后重试";
+function failure(phase: Phase, error: unknown): Pick<ProductResult, "message" | "issue" | "detail"> {
+  const safe = error instanceof QuickKeyError || error instanceof ModelCatalogAccessError || error instanceof ConfigVerificationError;
+  const raw = String(error);
   const failures: Record<Phase, string> = {
     key: "无法取得分组密钥，请重新选择分组",
     models: "无法取得完整模型列表，已保留原配置",
     local: "无法读取当前设置，请检查客户端安装和文件权限",
     write: "写入配置失败，请检查文件权限或退出客户端后重试",
     connect: "本地连接服务未就绪，请检查客户端和端口后重试",
+    patch: "Cursor 未能接入本地服务，请检查客户端后重试",
     verify: "本地配置与所选分组不一致，请检查客户端是否覆盖了配置",
   };
-  return failures[phase];
+  if (supportsConfigHelp) {
+    const step = phases[phase].replace(/^正在/, "");
+    if (safe) return { message: error.message, detail: step };
+    const local = error instanceof LocalConfigError ? error :
+      phase === "local" || phase === "write" || phase === "patch" ? configIssue(error, phase === "patch") : undefined;
+    if (local) {
+      // DeepSeek Harness 在取模型列表前会先读取本地档案。
+      const stage = phase === "models" ? "读取本地设置" : step;
+      return { message: local.message, issue: local.issue, detail: [stage, local.detail].filter(Boolean).join(" · ") };
+    }
+    if (phase === "write") {
+      return { message: "写入配置失败，请先退出相关客户端后重试", issue: "write", detail: step + " · 未识别到具体原因" };
+    }
+    return { message: failures[phase], detail: step };
+  }
+  if (safe) return { message: error.message };
+  if (/permission denied|权限不足|不可写|只读|operation not permitted|read-only/i.test(raw)) {
+    return { message: "无法访问配置文件，请检查本机文件权限后重试" };
+  }
+  if (/钥匙串|keychain/i.test(raw)) return { message: "无法确认钥匙串中的凭据，请检查系统授权后重试" };
+  return { message: failures[phase] };
 }
 
 /** 选组才执行。单项与批量共用同一条写入和核验路径，任何结果均不带密钥。 */
@@ -115,6 +135,7 @@ export async function applyGroup(
           const port = await startCursorBridge(cursorPayload.bridge_port);
           if (!active()) break;
           cursorPayload = { ...cursorPayload, bridge_port: port };
+          if (supportsConfigHelp) advance("patch");
           await patchCursorClient(cursorPayload.cursor_path || undefined, port);
         } else if (target === "acciowork") {
           advance("local");
@@ -157,7 +178,7 @@ export async function applyGroup(
       result = { target, ok: true, message: `${label} · 本地配置已核对` };
     } catch (error) {
       if (!active()) break;
-      result = { target, ok: false, message: failureMessage(phase, error) };
+      result = { target, ok: false, ...failure(phase, error) };
     }
     results.push(result);
     onResult(result);

@@ -1,0 +1,7 @@
+interface:
+  display_name: "AI Helper 打包发布"
+  short_description: "只打包 Apple 芯片 Mac 版，推送新版本并发布为 GitHub 最新版"
+  default_prompt: "用 $ai-helper-macos-release 打包 AI Helper，并将新版本和更新说明发布到 d100000/AI-Helper，设为最新版。"
+
+policy:
+  allow_implicit_invocation: true

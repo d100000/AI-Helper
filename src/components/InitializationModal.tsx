@@ -3,6 +3,7 @@ import {
   ArrowRight, Check, CircleAlert, Crown, Loader2, RefreshCw, Search,
 } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./ui/dialog";
+import { ConfigPermissionHelp } from "./ConfigPermissionHelp";
 import { detectAllAppPaths, getPricingData, getUserGroupOptions } from "../lib/api";
 import { applyGroup, detectedTargets, PRODUCT_NAMES, type ProductResult } from "../lib/groupSetup";
 import { getValidGroupRatio, groupPickerRates, useGroupPricing } from "../lib/groupPricing";
@@ -137,20 +138,28 @@ export function InitializationModal({ open, targets, onClose, onFinish }: Initia
     }
     setRefresh(n => n + 1);
   };
+  const needsRelaunch = view === "result" && results.some(item => item.issue === "install")
+    && results.every(item => item.ok || item.issue === "install");
+  const canRetry = view === "result" && !needsRelaunch && results.some(item => !item.ok && item.issue);
   const choose = async (group: string) => {
-    if (view !== "choose" || !user || session.current !== identity || busy.current || !products.length || !options.includes(group)) return;
+    if (view !== "choose" && !(canRetry && group === chosen)) return;
+    if (!user || session.current !== identity || busy.current || !products.length || !options.includes(group)) return;
+    const kept = canRetry ? results.filter(item => item.ok) : [];
+    const pending = products.filter(target => !kept.some(item => item.target === target));
     busy.current = true;
     const revision = ++generation.current;
     const active = () => revision === generation.current && session.current === identity;
     setView("running");
-    setResults([]);
+    setProgress(null);
+    setResults(kept);
     setChosen(group);
     try {
-      const completed = await applyGroup(products, group, user, active,
+      // 每次重试重新核对账号分组和密钥，已通过的客户端不再写入或通知。
+      const completed = await applyGroup(pending, group, user, active,
         (target, text) => { if (active()) setProgress({ target, text }); },
         item => { if (active()) setResults(prev => [...prev, item]); });
       if (!active()) return;
-      setResults(completed);
+      setResults([...kept, ...completed]);
       setView("result");
       onFinish?.(completed, group);
     } catch {
@@ -310,18 +319,32 @@ export function InitializationModal({ open, targets, onClose, onFinish }: Initia
                         result && !result.ok && "text-amber-700 dark:text-amber-400")}>
                         {result?.message ?? (active ? progress.text : "等待配置")}
                       </p>
+                      {done && result?.detail && (
+                        <ConfigPermissionHelp target={target} issue={result.issue} message={result.message} detail={result.detail} />
+                      )}
                     </div>
                   </div>
                 );
               })}
             </div>
-            {done && <div className="flex shrink-0 items-center justify-end gap-4 px-6 pb-5 pt-3">
-              {success < products.length && (
+            {canRetry ? (
+              <div className="flex shrink-0 flex-wrap items-center justify-end gap-3 border-t border-slate-100 px-6 py-4 dark:border-white/10">
+                <button type="button" onClick={reload} className="text-sm text-slate-600 hover:underline dark:text-neutral-300">
+                  重新选择分组
+                </button>
+                <button type="button" onClick={() => void choose(chosen)}
+                  className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-medium text-white hover:bg-slate-800 dark:bg-white dark:text-black dark:hover:bg-neutral-200">
+                  <RefreshCw size={14} aria-hidden="true" />
+                  {products.length > 1 ? "重试失败项" : "重试配置"}
+                </button>
+              </div>
+            ) : done && <div className="flex shrink-0 items-center justify-end gap-4 px-6 pb-5 pt-3">
+              {success < products.length && !needsRelaunch && (
                 <button type="button" onClick={close} className="text-sm text-slate-600 dark:text-neutral-300">关闭</button>
               )}
-              <button type="button" onClick={success < products.length ? reload : close}
+              <button type="button" onClick={success < products.length && !needsRelaunch ? reload : close}
                 className="rounded-xl bg-slate-900 px-5 py-2.5 text-sm font-medium text-white dark:bg-white dark:text-black">
-                {success === products.length ? "完成" : success ? "为失败的软件重新选择" : "重新选择分组"}
+                {needsRelaunch ? "关闭" : success === products.length ? "完成" : success ? "为失败的软件重新选择" : "重新选择分组"}
               </button>
             </div>}
           </>

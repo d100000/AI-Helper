@@ -681,8 +681,18 @@ fn edited_codex_contents(
     let mut doc = if raw.trim().is_empty() {
         DocumentMut::new()
     } else {
-        raw.parse::<DocumentMut>()
-            .map_err(|_| AppError::Toml("现有 Codex 配置损坏，已停止写入以免丢失安全规则".into()))?
+        raw.parse::<DocumentMut>().map_err(|_error| {
+            // A formatted TomlError includes the original line, possibly a credential.
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            if let Some(prefix) = _error.span().and_then(|span| raw.get(..span.start)) {
+                let line = prefix.matches('\n').count() + 1;
+                let column = prefix.rsplit('\n').next().unwrap_or_default().chars().count() + 1;
+                return AppError::Toml(format!(
+                    "现有 Codex 配置损坏（第 {line} 行，第 {column} 列），已停止写入以免丢失安全规则"
+                ));
+            }
+            AppError::Toml("现有 Codex 配置损坏，已停止写入以免丢失安全规则".into())
+        })?
     };
     merge_codex_managed_fields(&mut doc, base_url, model)?;
     apply_key_binding(&mut doc, binding)?;
@@ -1210,6 +1220,22 @@ mod tests {
     use super::*;
 
     static CONFIG_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    #[test]
+    fn damaged_config_reports_character_position_without_exposing_content() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("config.toml");
+        let original = "model = 'original'\r\n'密钥' = @sk-do-not-echo\r\n";
+        std::fs::write(&path, original).unwrap();
+        let error = write_codex_config_at(&path, "https://example.com/v1", None).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "TOML 解析错误: 现有 Codex 配置损坏（第 2 行，第 8 列），已停止写入以免丢失安全规则"
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+        assert!(!crate::safe_fs::backup_path(&path).exists());
+    }
 
     #[test]
     fn manual_provider_verification_rereads_after_credentials_change() {

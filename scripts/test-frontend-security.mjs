@@ -234,6 +234,7 @@ class Harness {
         if (name.endsWith("/dshQuickPayload")) return load("src/lib/dshQuickPayload.ts");
         if (name.endsWith("/workbuddyQuick")) return load("src/lib/workbuddyQuick.ts");
         if (name.endsWith("/groupSetup")) return load("src/lib/groupSetup.ts");
+        if (name.endsWith("/configIssue")) return load("src/lib/configIssue.ts");
         if (name.endsWith("/verifyQuickConfig")) return load("src/lib/verifyQuickConfig.ts");
         if (name.endsWith("/envConflicts")) return { warnEnvConflicts: async () => {} };
         if (name.endsWith("/secureClipboard")) return { scheduleClipboardClear: (key) => env.clipboardCleanup.push(key) };
@@ -278,6 +279,7 @@ class Harness {
       DshPanel: "src/components/DshPanel.tsx",
       GroupConfigEntry: "src/components/GroupConfigEntry.tsx",
       InitializationModal: "src/components/InitializationModal.tsx",
+      ConfigPermissionHelp: "src/components/ConfigPermissionHelp.tsx",
       AgentCard: "src/components/workbench/AgentCard.tsx" }[component];
     const filename = updater ? "src/components/ForceUpdateModal.tsx"
       : plain ? plain
@@ -2743,6 +2745,118 @@ test("retry after a partial batch success only reconfigures failed clients", asy
   await selectGroup(h);
   assert.deepEqual(notifications, [2,1]);
   assert.deepEqual(writes, ["claude","chatgpt","chatgpt"]);
+  h.unmount();
+});
+
+test("Mac shows safe config diagnostics, manual fallback and a single retry for failed clients only", async () => {
+  const env = environment(), writes = [], opened = [], finished = [];
+  env.mac = env.appleSilicon = true;
+  env.api.ensureUserToken = async () => autoToken;
+  env.impl.fetchDshModels = () => ["claude-sonnet-5-5", "gpt-new"];
+  env.api.setClaudeConfig = async () => writes.push("claude");
+  env.api.getClaudeConfig = async () => ({ config_exists: true, api_key: autoToken.key,
+    base_url: "https://api.bob-api.com/", model: "claude-sonnet-5-5" });
+  let saved;
+  env.api.setCodexConfig = async (base_url, api_key, model) => {
+    writes.push("chatgpt");
+    if (writes.length === 2) throw "Permission denied (os error 13) /Users/private-test sk-do-not-show";
+    saved = { base_url, api_key, model, config_exists: true, requires_login_repair: false, requires_key_migration: false };
+  };
+  env.api.getCodexConfig = async () => saved;
+  const wait = deferred();
+  env.api.openSystemUri = async id => { opened.push(id); return wait.promise; };
+  const h = await groupPicker(env, ["claude","chatgpt"], { onFinish: items => finished.push(items.length) });
+  await selectGroup(h);
+  const [props] = panelNodes(h.tree, "ConfigPermissionHelp");
+  assert.equal(props.issue, "access");
+  assert.match(props.detail, /写入配置.*系统错误 13/);
+  const help = await ready("ConfigPermissionHelp", env, props);
+  assert.deepEqual(opened, []);
+  assert.match(textOf(help.tree), /共享与权限/);
+  assert.doesNotMatch(textOf(help.tree), /Windows|完全磁盘访问/);
+  findButton(help.tree, "复制错误").props.onClick(); await settle(help);
+  assert.match(env.clipboard[0], /macOS.*ChatGPT \/ Codex[\s\S]*系统错误 13[\s\S]*~\/.codex\/config.toml/);
+  const open = findButton(help.tree, "打开文件与文件夹设置").props.onClick;
+  open(); open(); await settle(help);
+  assert.deepEqual(opened, ["mac_files_folders"]);
+  wait.reject("sk-do-not-show"); await settle(help);
+  assert.match(textOf(help.tree), /手动进入系统设置/);
+  findButton(help.tree, "在访达中显示").props.onClick(); await settle(help);
+  assert.deepEqual(opened, ["mac_files_folders", "mac_reveal_codex"]);
+  assert.match(textOf(help.tree), /⇧⌘G/);
+  assert.doesNotMatch(JSON.stringify([props, env.clipboard, textOf(h.tree), textOf(help.tree)]), /sk-|private-test/);
+  assert.deepEqual(writes, ["claude", "chatgpt"]);
+  const before = env.count("getUserAvailableGroups");
+  const retry = findButton(h.tree, "重试失败项").props.onClick;
+  retry(); retry(); await finishGroupChecks(h);
+  assert.equal(env.count("getUserAvailableGroups"), before + 1);
+  assert.deepEqual(writes, ["claude", "chatgpt", "chatgpt"]);
+  assert.deepEqual(finished, [2, 1]);
+  assert.match(textOf(h.tree), /配置成功.*2\/2/);
+  assert.equal(panelNodes(h.tree, "ConfigPermissionHelp").length, 0);
+  help.unmount(); h.unmount();
+});
+
+test("Mac error actions open only their corresponding setting and keep network failures out of permission help", async () => {
+  const env = environment(), opened = [];
+  env.mac = env.appleSilicon = true;
+  env.api.openSystemUri = async id => { opened.push(id); };
+  for (const [issue, label, id] of [
+    ["install", "打开应用程序文件夹", "mac_applications"],
+    ["loginItems", "打开登录项与扩展", "mac_login_items"],
+    ["launchAgents", "在访达中显示", "mac_launch_agents"],
+    ["helperDirectory", "在访达中显示", "mac_helper_directory"],
+    ["keychain", "打开钥匙串访问", "mac_keychain_access"],
+    ["appManagement", "打开 App 管理", "mac_app_management"],
+    ["readOnly", "在访达中显示", "mac_reveal_codex"],
+    ["format", "在访达中显示", "mac_reveal_codex"],
+  ]) {
+    const h = await ready("ConfigPermissionHelp", env, { target: "chatgpt", issue, message: "test", detail: "写入配置" });
+    assert.equal(findButton(h.tree, "打开文件与文件夹设置"), undefined);
+    findButton(h.tree, label).props.onClick(); await settle(h);
+    assert.equal(opened.at(-1), id);
+    h.unmount();
+  }
+  env.api.ensureUserToken = async () => { throw "HTTP 403 permission denied sk-do-not-show"; };
+  const h = await groupPicker(env, ["chatgpt"]);
+  await selectGroup(h);
+  assert.equal(findButton(h.tree, "重试配置"), undefined);
+  const help = await ready("ConfigPermissionHelp", env, panelNodes(h.tree, "ConfigPermissionHelp")[0]);
+  assert.doesNotMatch(textOf(help.tree), /访达|系统设置|sk-/);
+  help.unmount(); h.unmount();
+});
+
+test("Mac mounted app cannot repeat a write until it has been moved and relaunched", async () => {
+  const env = environment();
+  env.mac = env.appleSilicon = true;
+  env.api.ensureUserToken = async () => autoToken;
+  env.impl.fetchDshModels = () => ["gpt-new"];
+  env.api.setCodexConfig = async () => { throw "操作错误: AI Helper 正从挂载卷运行。请先将 AI Helper 拖入应用程序文件夹"; };
+  const h = await groupPicker(env, ["chatgpt"]);
+  await selectGroup(h);
+  assert.match(textOf(h.tree), /挂载卷/);
+  assert.equal(findButton(h.tree, "重试配置"), undefined);
+  assert.ok(findButton(h.tree, "关闭"));
+  const help = await ready("ConfigPermissionHelp", env, panelNodes(h.tree, "ConfigPermissionHelp")[0]);
+  assert.match(textOf(help.tree), /DMG.*推出镜像/);
+  assert.doesNotMatch(textOf(help.tree), /读与写|隐私与安全/);
+  help.unmount(); h.unmount();
+});
+
+test("Mac manual configuration displays safe diagnostics and clears them when the user retries", async () => {
+  const env = environment();
+  env.mac = env.appleSilicon = true;
+  env.api.setCodexConfig = async () => { throw "操作错误: 无法访问登录钥匙串中的凭据 sk-do-not-show"; };
+  const h = await ready("TerminalTestModal", env, { type: "codex", apiKey: "sk-fake", url: "https://fake.example/", model: "gpt-new" });
+  const [props] = panelNodes(h.tree, "ConfigPermissionHelp");
+  assert.equal(props.issue, "keychain");
+  assert.equal(props.target, "chatgpt");
+  assert.doesNotMatch(JSON.stringify([props, env.notices, textOf(h.tree)]), /sk-do-not-show/);
+  env.api.setCodexConfig = async () => {};
+  env.api.checkAppProcessStatus = async () => false;
+  findButton(h.tree, "重试写入").props.onClick(); await settle(h);
+  assert.equal(panelNodes(h.tree, "ConfigPermissionHelp").length, 0);
+  assert.match(textOf(h.tree), /配置已写入/);
   h.unmount();
 });
 

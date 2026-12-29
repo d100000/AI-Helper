@@ -36,6 +36,18 @@ struct Agent {
     previous: Option<Vec<u8>>,
 }
 
+// A refused login-file operation must not send the user to config.toml.
+// Keep the OS error number, but never include the private home directory.
+fn login_file_error(error: AppError, _operation: &'static str) -> AppError {
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    if let AppError::Io(source) = &error {
+        if source.kind() == std::io::ErrorKind::PermissionDenied {
+            return AppError::Other(format!("{_operation}权限不足: {source}"));
+        }
+    }
+    error
+}
+
 impl Paths {
     fn new(home: &Path) -> Self {
         Self {
@@ -50,7 +62,8 @@ impl Paths {
         let mut free = None;
         for label in [LABEL, FALLBACK_LABEL] {
             let path = self.agents.join(format!("{label}.plist"));
-            let previous = safe_fs::read_optional_no_recovery_locked(&path)?;
+            let previous = safe_fs::read_optional_no_recovery_locked(&path)
+                .map_err(|e| login_file_error(e, "macOS 登录项文件读取"))?;
             let agent = Agent {
                 path,
                 label,
@@ -119,9 +132,17 @@ fn agent_xml(exe: &Path, label: &str) -> Result<String, AppError> {
         .filter(|p| p.starts_with('/') && !p.chars().any(char::is_control))
         .ok_or_else(|| AppError::Other("AI Helper 路径无效".into()))?;
     if path.starts_with("/Volumes/") || path.contains("/AppTranslocation/") {
-        return Err(AppError::Other(
-            "请先将 AI Helper 拖入应用程序文件夹，再打开并配置 ChatGPT".into(),
-        ));
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        let reason = if path.contains("/AppTranslocation/") {
+            "AI Helper 正从系统隔离位置运行。"
+        } else {
+            "AI Helper 正从挂载卷运行。"
+        };
+        #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+        let reason = "";
+        return Err(AppError::Other(format!(
+            "{reason}请先将 AI Helper 拖入应用程序文件夹，再打开并配置 ChatGPT"
+        )));
     }
     let path = path
         .replace('&', "&amp;")
@@ -140,7 +161,21 @@ fn agent_xml(exe: &Path, label: &str) -> Result<String, AppError> {
     ))
 }
 
-fn failed() -> AppError {
+fn launchctl_failure(_operation: &'static str, _code: Option<i32>) -> AppError {
+    // Never format a command or its output. Both can contain the user's key.
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    {
+        let detail = match _code {
+            Some(0) if _operation == "getenv" => "返回值不是有效的 UTF-8".into(),
+            Some(0) => "写入后回读不一致".into(),
+            Some(code) => format!("退出码 {code}"),
+            None => "进程异常终止".into(),
+        };
+        AppError::Other(format!(
+            "无法更新 macOS 图形会话环境变量（launchctl {_operation}，{detail}），请检查登录项权限后重试"
+        ))
+    }
+    #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
     AppError::Other("无法更新 macOS 图形会话环境变量，请检查登录项权限后重试".into())
 }
 
@@ -159,10 +194,10 @@ fn launchctl_read(name: &str) -> Result<String, AppError> {
         if matches!(output.status.code(), Some(1 | 3)) && output.stderr.is_empty() {
             return Ok(String::new());
         }
-        return Err(failed());
+        return Err(launchctl_failure("getenv", output.status.code()));
     }
     Ok(String::from_utf8(output.stdout)
-        .map_err(|_| failed())?
+        .map_err(|_| launchctl_failure("getenv", output.status.code()))?
         .trim_end_matches('\n')
         .to_owned())
 }
@@ -174,14 +209,18 @@ fn publish(value: &str) -> Result<(), AppError> {
 
 #[cfg(target_os = "macos")]
 fn launchctl_write(name: &str, value: &str) -> Result<(), AppError> {
-    let mut command = std::process::Command::new("/bin/launchctl");
-    if value.is_empty() {
-        command.args(["unsetenv", name]);
+    let operation = if value.is_empty() {
+        "unsetenv"
     } else {
-        command.args(["setenv", name, value]);
-    }
-    if !command.output()?.status.success() || launchctl_read(name)? != value {
-        return Err(failed());
+        "setenv"
+    };
+    let status = std::process::Command::new("/bin/launchctl")
+        .args([operation, name])
+        .args((!value.is_empty()).then_some(value))
+        .output()?
+        .status;
+    if !status.success() || launchctl_read(name)? != value {
+        return Err(launchctl_failure(operation, status.code()));
     }
     Ok(())
 }
@@ -199,7 +238,7 @@ pub fn current() -> Result<String, AppError> {
 #[cfg(test)]
 fn publish(value: &str) -> Result<(), AppError> {
     if value == "simulate-failure" {
-        return Err(failed());
+        return Err(launchctl_failure("setenv", Some(1)));
     }
     SESSION.with(|s| *s.borrow_mut() = value.into());
     Ok(())
@@ -217,7 +256,8 @@ impl Change {
     pub fn install(home: &Path, exe: &Path, url: &str, key: &str) -> Result<Self, AppError> {
         let paths = Paths::new(home);
         let agent = paths.agent()?;
-        let old_ref = safe_fs::read_optional_no_recovery_locked(&paths.reference)?;
+        let old_ref = safe_fs::read_optional_no_recovery_locked(&paths.reference)
+            .map_err(|e| login_file_error(e, "AI Helper 登录凭据引用读取"))?;
         let previous = old_ref
             .as_deref()
             .map(previous_login)
@@ -254,8 +294,10 @@ impl Change {
             if read_secret(&reference)? != credential {
                 return Err(invalid());
             }
-            safe_fs::atomic_write_locked(&change.paths.reference, reference.as_bytes())?;
-            safe_fs::atomic_write_locked(&agent.path, xml.as_bytes())?;
+            safe_fs::atomic_write_locked(&change.paths.reference, reference.as_bytes())
+                .map_err(|e| login_file_error(e, "AI Helper 登录凭据引用写入"))?;
+            safe_fs::atomic_write_locked(&agent.path, xml.as_bytes())
+                .map_err(|e| login_file_error(e, "macOS 登录项文件写入"))?;
             if change
                 .paths
                 .load()?
@@ -426,6 +468,60 @@ pub fn simulate_login(home: &Path, config: &Path, url: &str, key: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    #[test]
+    fn login_agent_reports_the_install_problem_without_exposing_paths() {
+        for (path, reason) in [
+            ("/Volumes/hidden/ai-helper", "挂载卷"),
+            (
+                "/private/var/AppTranslocation/hidden/ai-helper",
+                "系统隔离位置",
+            ),
+        ] {
+            let error = agent_xml(Path::new(path), LABEL).unwrap_err().to_string();
+            assert!(error.contains(reason) && error.contains("拖入应用程序文件夹"));
+            assert!(!error.contains("hidden"));
+        }
+    }
+
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    #[test]
+    fn launchctl_errors_report_the_operation_and_failure() {
+        for (operation, code, detail) in [
+            ("getenv", Some(5), "退出码 5"),
+            ("setenv", Some(13), "退出码 13"),
+            ("unsetenv", None, "进程异常终止"),
+            ("getenv", Some(0), "返回值不是有效的 UTF-8"),
+            ("setenv", Some(0), "写入后回读不一致"),
+        ] {
+            let error = launchctl_failure(operation, code).to_string();
+            assert!(error.contains(&format!(
+                "图形会话环境变量（launchctl {operation}，{detail}）"
+            )));
+        }
+    }
+
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    #[test]
+    fn login_agent_permission_denial_identifies_the_folder_and_rolls_back() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::new(dir.path());
+        let exe = Path::new("/Applications/AI Helper.app/Contents/MacOS/ai-helper");
+        std::fs::create_dir_all(&paths.agents).unwrap();
+        std::fs::set_permissions(&paths.agents, std::fs::Permissions::from_mode(0o500)).unwrap();
+        publish("old-session").unwrap();
+        let result = Change::install(dir.path(), exe, "https://example.com/v1", "sk-do-not-echo");
+        std::fs::set_permissions(&paths.agents, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let error = result.err().unwrap().to_string();
+        assert!(error.contains("macOS 登录项文件写入权限不足") && error.contains("os error 13"));
+        assert!(!error.contains(dir.path().to_str().unwrap()));
+        assert_eq!(current().unwrap(), "old-session");
+        assert!(!paths.reference.exists());
+        assert!(paths.agent().unwrap().unwrap().previous.is_none());
+    }
+
     #[test]
     #[cfg(unix)]
     fn missing_login_target_behind_a_symlink_is_not_an_absent_reference() {

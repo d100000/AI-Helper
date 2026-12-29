@@ -55,6 +55,8 @@ import { ButtonToLoaderToSuccess } from "./ui/ButtonToLoaderToSuccess";
 import { runDshConnectivityTests } from "../lib/dshQuickPayload";
 import { getGroupClientRestriction } from "../lib/groupRestrictions";
 import { isMac } from "../lib/platform";
+import { configIssue, type LocalConfigError } from "../lib/configIssue";
+import { ConfigPermissionHelp } from "./ConfigPermissionHelp";
 import { CLAUDE_MODEL_IN_CODEX_MESSAGE, isChatgptKeyRestoreWarning, isClaudeModel } from "../lib/utils";
 
 
@@ -127,6 +129,7 @@ export function TerminalTestModal(props: TerminalTestModalProps) {
     "running",
   );
   const [activity, setActivity] = useState<RunKind>(mode);
+  const [issue, setIssue] = useState<LocalConfigError>();
   // 这次打开弹窗期间配置是否已经写入：之后再测试，无论结果如何都不影响已写入的配置
   const [applied, setApplied] = useState(false);
   const [logs, setLogs] = useState<LogEntry[]>([]);
@@ -621,6 +624,7 @@ export function TerminalTestModal(props: TerminalTestModalProps) {
     }
     setCountdown(null);
     setStatus("running");
+    setIssue(undefined);
     setActivity(kind);
     setRestartingTarget(null);
     setStreamingText("");
@@ -714,10 +718,13 @@ export function TerminalTestModal(props: TerminalTestModalProps) {
       if (!isActive()) return;
       const msg = err instanceof Error ? err.message : String(err);
       if (kind === "apply") {
+        const localIssue = configIssue(err, type === "cursor" && !!connectCursor && msg.includes("未能接入本地服务"));
+        const description = localIssue ? [localIssue.message, localIssue.detail].filter(Boolean).join(" · ") : msg;
+        setIssue(localIssue);
         setStatus("error");
-        addLog(`❌ 配置未完成：${msg}`, "error");
-        if (!quietRef.current) toast.error(`${platformName} 配置未完成`, { description: msg });
-        onFailureRef.current?.(msg);
+        addLog(`❌ 配置未完成：${description}`, "error");
+        if (!quietRef.current) toast.error(`${platformName} 配置未完成`, { description });
+        onFailureRef.current?.(description);
       } else {
         const failure = await describeTestFailure({ message: msg });
         if (!isActive()) return;
@@ -837,7 +844,7 @@ export function TerminalTestModal(props: TerminalTestModalProps) {
         </div>
 
         {/* ── 终端输出面板 ── */}
-        <div className="relative flex-1 bg-[#090d13] p-4 overflow-hidden flex flex-col min-h-[260px]">
+        <div className={`relative flex-1 bg-[#090d13] p-4 overflow-hidden flex flex-col ${issue ? "min-h-0" : "min-h-[260px]"}`}>
           {/* 一键复制浮动按钮 */}
           <button
             type="button"
@@ -1115,6 +1122,12 @@ export function TerminalTestModal(props: TerminalTestModalProps) {
           </div>
         )}
 
+        {issue && (
+          <div className="dark max-h-[36vh] shrink-0 overflow-y-auto border-t border-slate-700 px-5 pb-3 pt-1">
+            <ConfigPermissionHelp target={type === "codex" ? "chatgpt" : type} issue={issue.issue} message={issue.message} detail={["写入配置", issue.detail].filter(Boolean).join(" · ")} />
+          </div>
+        )}
+
         {/* ── 底部操作与状态状态栏 ── */}
         <div className="flex items-center justify-between px-5 py-3.5 bg-[#161b22] border-t border-[#30363d] flex-shrink-0">
           <div className="flex items-center gap-2 text-xs">
@@ -1149,7 +1162,7 @@ export function TerminalTestModal(props: TerminalTestModalProps) {
           </div>
 
           <div className="flex items-center gap-3">
-            {status === "error" && activity === "apply" && (
+            {status === "error" && activity === "apply" && issue?.issue !== "install" && (
               <button
                 type="button"
                 onClick={() => void run("apply")}

@@ -11,6 +11,8 @@ import {
   getWorkbuddyConfig,
 } from "./api";
 import type { QuickTarget } from "./quickConfig";
+import { configIssue, LocalConfigError } from "./configIssue";
+import { isAppleSiliconMacBuild } from "./platform";
 import type { AccioConfig, AgentConfig, CursorConfig, DshSavePayload, WorkbuddyUIConfig } from "../types";
 
 interface ExpectedQuickConfig {
@@ -98,6 +100,10 @@ async function checkDsh(expected: ExpectedQuickConfig, ensureActive: () => void)
     (!payload.default_model || payload.default_model === expected.model), "缺少待核对的 DeepSeek Harness 模型");
   const saved = await getDshConfig(payload.profile);
   ensureActive();
+  if (saved.read_error) {
+    const issue = configIssue(saved.read_error);
+    if (issue) throw issue;
+  }
   check(!saved.read_error && saved.selected_profile === (payload.profile ?? "desktop"),
     "无法读取本次配置的 DeepSeek Harness 档案");
   // 本地 Rust 纯函数，与写入时使用相同的协议分类规则，不请求网关。
@@ -160,6 +166,7 @@ async function readAndCheck(expected: ExpectedQuickConfig, ensureActive: () => v
       return "";
     case "chatgpt": {
       const saved = await getCodexConfig();
+      if (isAppleSiliconMacBuild && saved?.requires_login_repair) throw new LocalConfigError("loginItems", "ChatGPT 登录项与当前配置不一致，登录凭据尚未生效");
       checkConfig(expected, saved);
       check(saved.requires_login_repair === false && saved.requires_key_migration === false,
         "无法确认 ChatGPT 登录凭据已生效，请检查登录项和密钥设置");
@@ -222,6 +229,11 @@ export async function verifyQuickConfig(expect: ExpectedQuickConfig, active: () 
       if (error instanceof Cancelled) throw error;
       ensureActive();
       previous = undefined;
+      // 短暂的读取失败仍按原流程重试。只保留最后一次失败的安全分类。
+      if (attempt === 2 && !(error instanceof ConfigVerificationError)) {
+        const issue = configIssue(error);
+        if (issue) throw issue;
+      }
       reason = error instanceof ConfigVerificationError ? error.message : "无法重新读取本地配置";
     }
   }

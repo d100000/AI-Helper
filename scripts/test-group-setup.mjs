@@ -10,7 +10,7 @@ import ts from "typescript";
 const modules = new Map();
 for (const id of [
   "../types", "./utils", "./tokenStatus", "./groupRestrictions", "./modelSelection", "./dshQuickPayload",
-  "./workbuddyQuick", "./quickConfig", "./verifyQuickConfig", "./tokenKeyFingerprint", "./groupSetup",
+  "./workbuddyQuick", "./quickConfig", "./verifyQuickConfig", "./tokenKeyFingerprint", "./configIssue", "./groupSetup",
 ]) {
   const file = new URL("../src/lib/" + id + ".ts", import.meta.url);
   const { outputText } = ts.transpileModule(readFileSync(file, "utf8"), {
@@ -369,6 +369,63 @@ test("a failed write in the middle of a batch leaves prior bindings intact and l
   assert.equal(f.storage.get(binding("cursor")), "previous");
   assert.equal(f.args("startCursorBridge").length, 0);
   assert.deepEqual(f.events, [{ type: "ai_helper_sync_all_tokens", detail: { toolIds: ["workbuddy", "dsh-cn"] } }]);
+});
+
+test("Mac configuration failures keep actionable diagnostics without native paths, file contents or secrets", async () => {
+  for (const [raw, issue, explanation, detail] of [
+    ["操作错误: AI Helper 正从挂载卷运行。请先将 AI Helper 拖入应用程序文件夹", "install", /挂载卷/, /写入配置/],
+    ["操作错误: AI Helper 正从系统隔离位置运行。请先将 AI Helper 拖入应用程序文件夹", "install", /隔离位置/, /写入配置/],
+    ["TOML 解析错误: 现有 Codex 配置损坏（第 2 行，第 8 列），已停止写入以免丢失安全规则", "format", /config\.toml/, /第 2 行，第 8 列/],
+    ["TOML 解析错误: Codex 当前 provider 的 query_params 仍有自定义参数", "format", /query_params/, /写入配置/],
+    ["操作错误: 无法更新 macOS 图形会话环境变量（launchctl setenv，退出码 5），请检查登录项权限后重试", "loginItems", /环境变量/, /launchctl setenv，退出码 5/],
+    ["操作错误: macOS 登录项文件写入权限不足: Permission denied (os error 13)", "launchAgents", /登录项/, /系统错误 13/],
+    ["操作错误: AI Helper 登录凭据引用读取权限不足: Permission denied (os error 13)", "helperDirectory", /凭据引用/, /系统错误 13/],
+    ["操作错误: 无法访问登录钥匙串中的凭据。请确认钥匙串已解锁后重试", "keychain", /钥匙串/, /写入配置/],
+    ["操作错误: 配置文件为只读，请检查写入权限", "readOnly", /只读/, /写入配置/],
+    ["权限不足，请检查文件和所在目录的读写权限: Permission denied (os error 13)", "access", /权限/, /系统错误 13/],
+    ["IO 错误: No space left on device (os error 28)", "other", /空间不足/, /系统错误 28/],
+    ["操作错误: 登录任务名称均被占用，已保留原文件", "other", /登录任务名称/, /写入配置/],
+    ["IO 错误: database is locked", "busy", /使用中/, /写入配置/],
+    ["IO 错误: EPERM；且回滚过程中发生错误（环境变量回滚失败: 钥匙串不可用）", "access", /权限/, /EPERM.*回滚未完成/],
+    ["未知错误", "write", /写入配置失败/, /未识别/],
+  ]) {
+    const f = fixture();
+    f.ipc.setCodexConfig = () => { throw raw + " /Users/private-test/raw-body " + key; };
+    const [result] = await f.run(["chatgpt"]);
+    assert.equal(result.issue, issue, raw);
+    assert.match(result.message, explanation);
+    assert.match(result.detail, detail);
+    assert.doesNotMatch(JSON.stringify(result), /private-test/);
+    assert.equal(f.storage.size, 0);
+  }
+});
+
+test("Mac distinguishes local read, verify and Cursor patch permissions from network and bridge errors", async () => {
+  const f = fixture();
+  const denied = "Operation not permitted (os error 1) raw-body";
+  f.ipc.getDshConfig = () => ({ read_error: denied });
+  f.ipc.getCodexConfig = () => { throw denied; };
+  f.ipc.patchCursorClient = () => { throw "写入 workbench.desktop.main.js 失败 " + denied; };
+  f.ipc.startAccioBridge = () => { throw "Permission denied (os error 13)"; };
+  const [dsh, codex, cursor, accio] = await f.run(["dsh", "chatgpt", "cursor", "acciowork"]);
+  assert.equal(dsh.issue, "access");
+  assert.match(dsh.detail, /读取本地设置/);
+  assert.equal(f.args("setDshConfig").length, 0);
+  assert.equal(codex.issue, "access");
+  assert.match(codex.detail, /复核本地配置.*系统错误 1/);
+  assert.equal(f.args("getCodexConfig").length, 3);
+  assert.equal(cursor.issue, "appManagement");
+  assert.equal(accio.issue, undefined);
+  assert.match(accio.detail, /本地服务/);
+  assert.equal(f.storage.size, 0);
+  for (const call of ["ensureUserToken", "fetchDshModels"]) {
+    const remote = fixture();
+    remote.ipc[call] = () => { throw "HTTP 403 permission denied raw-body"; };
+    const [result] = await remote.run(["chatgpt"]);
+    assert.equal(result.issue, undefined);
+    assert.match(result.detail, /分组/);
+    assert.equal(remote.args("setCodexConfig").length, 0);
+  }
 });
 
 test("DS Harness changes the default only if the selected group replaces the old default route", async () => {
