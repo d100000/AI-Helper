@@ -62,6 +62,11 @@ export function configIssue(error: unknown, patchingCursor = false): LocalConfig
   if (/配置恢复正在执行|配置清除期间/.test(raw)) return reason("other", "正在恢复或清除配置，请等操作完成后重试");
   if (/登录已失效|请先登录|登录会话已变更/.test(raw)) return reason("other", "登录会话已失效，请重新登录 Bob API");
   if (/拒绝写入符号链接|非普通文件/.test(raw)) return reason("other", "目标是链接或非普通文件，为保护原文件已停止写入");
+  if (/配置已被其他程序修改|没有可撤销的配置/.test(raw)) return reason("other", "配置或备份已变化，为保护现有设置已停止操作。请重新检测。");
+  if (/Claude App 由组织管理/.test(raw)) return reason("other", "Claude App 由组织管理，请联系管理员修改网关配置");
+  if (/Claude App 的配置库格式有误/.test(raw)) return reason("other", "请在 Claude App 中检查第三方推理配置，原设置已保留");
+  if (/Claude App 的网关地址/.test(raw)) return reason("other", "请检查 Claude App 的网关地址、密钥和模型");
+  if (/应用程序文件夹，再配置 Claude App/.test(raw)) return reason("install", "请先将 AI Helper 拖入应用程序文件夹，再配置 Claude App");
   if (/系统隔离位置|AppTranslocation/.test(raw)) return reason("install", "AI Helper 正从系统隔离位置运行，无法设置登录项");
   if (/挂载卷运行/.test(raw)) return reason("install", "AI Helper 正从挂载卷运行，无法设置登录项");
   if (/拖入应用程序文件夹/.test(raw)) return reason("install", "当前运行位置不支持配置 ChatGPT 登录项");

@@ -206,7 +206,7 @@ fn in_mac_bundle_identified(exe: Option<&Path>, names: &[&str], id_markers: &[&s
 }
 
 /// Bundle identifier of the Claude desktop app (`Claude.app`).
-const CLAUDE_DESKTOP_BUNDLE_ID: &str = "com.anthropic.claudefordesktop";
+pub(crate) const CLAUDE_DESKTOP_BUNDLE_ID: &str = "com.anthropic.claudefordesktop";
 
 /// macOS: the Claude desktop app bundle that `path` is, or is the main
 /// executable of. The copy of Claude Code the app keeps for its own sessions
@@ -289,6 +289,10 @@ fn matches_process(
                     || (name_lower == "node.exe" && cmd_line.contains("claude")))
         }
         "codex" => {
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            if exe_str.contains(".app/contents/") {
+                return false;
+            }
             // 排除 ChatGPT Store 客户端内置的辅助服务 (如 codex-windows-sandbox-service)
             if exe_str.contains("windowsapps")
                 || name_lower.contains("sandbox")
@@ -397,6 +401,10 @@ fn inspect_target_process_with_system(target: &str, system: &System) -> (bool, O
 
 /// 检查某个应用是否在运行
 pub fn is_target_running(target: &str) -> bool {
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    if target == "chatgpt" {
+        return crate::mac_desktop::Client::Codex.is_running();
+    }
     inspect_target_process(target).0
 }
 
@@ -520,6 +528,7 @@ pub fn detect_claude_cli_path() -> DetectedPathInfo {
 }
 
 /// 为桌面版卡片单独报告安装和运行状态。它可以由用户打开，不参与 CLI 的重启。
+#[cfg(any(test, not(all(target_os = "macos", target_arch = "aarch64"))))]
 fn claude_desktop_info(running: Option<PathBuf>, installed: Option<PathBuf>) -> DetectedPathInfo {
     let is_running = running.is_some();
     let source = if is_running {
@@ -545,8 +554,7 @@ fn claude_desktop_info(running: Option<PathBuf>, installed: Option<PathBuf>) -> 
 
 /// 打开 Claude 桌面版，已经开着时把它调到前台。
 ///
-/// 只走系统的「打开」，从不结束它的进程：桌面版不由 AI Helper 配置，首页上的
-/// 这个按钮只是带用户过去，不能因为点了它而丢掉桌面版里正在进行的对话。
+/// 只走系统的「打开」，从不结束它的进程，避免中断桌面版里正在进行的对话。
 /// 目前只支持 macOS（与探测一致）。
 pub fn open_claude_desktop() -> Result<String, String> {
     #[cfg(target_os = "macos")]
@@ -572,6 +580,7 @@ pub fn open_claude_desktop() -> Result<String, String> {
 }
 
 /// 复用一次进程扫描结果探测 Claude 桌面版。目前只识别 macOS 上的安装。
+#[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
 fn detect_claude_desktop_with_system(system: &System) -> DetectedPathInfo {
     #[cfg(target_os = "macos")]
     {
@@ -743,6 +752,7 @@ fn find_chatgpt_via_powershell() -> Option<PathBuf> {
 
 /// macOS 下通过 Spotlight (mdfind) 依据官方 Bundle ID 探测非标准目录安装的 ChatGPT
 #[cfg(target_os = "macos")]
+#[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
 fn find_chatgpt_via_mdfind() -> Option<PathBuf> {
     find_app_via_mdfind("com.openai.chat")
 }
@@ -750,10 +760,15 @@ fn find_chatgpt_via_mdfind() -> Option<PathBuf> {
 /// macOS 下通过 Spotlight (mdfind) 依据 Bundle ID 查找装在非标准目录的应用。
 /// `bundle_id` 只接受代码里写死的常量。
 #[cfg(target_os = "macos")]
-fn find_app_via_mdfind(bundle_id: &str) -> Option<PathBuf> {
+pub(crate) fn find_app_via_mdfind(bundle_id: &str) -> Option<PathBuf> {
     use std::process::Command;
 
-    let output = Command::new("mdfind")
+    let tool = if cfg!(target_arch = "aarch64") {
+        "/usr/bin/mdfind"
+    } else {
+        "mdfind"
+    };
+    let output = Command::new(tool)
         .arg(format!("kMDItemCFBundleIdentifier == '{bundle_id}'"))
         .output()
         .ok()?;
@@ -774,6 +789,7 @@ fn find_app_via_mdfind(bundle_id: &str) -> Option<PathBuf> {
 }
 
 /// 探测 ChatGPT 桌面客户端路径 (内部复用进程扫描结果)
+#[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
 pub fn detect_chatgpt_client_path_internal(
     is_running: bool,
     running_exe: Option<PathBuf>,
@@ -949,6 +965,12 @@ pub fn detect_chatgpt_client_path_internal(
 }
 
 /// 探测 ChatGPT 桌面客户端路径
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub fn detect_chatgpt_client_path() -> DetectedPathInfo {
+    crate::mac_desktop::Client::Codex.detect(&crate::mac_desktop::apps::system())
+}
+
+#[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
 pub fn detect_chatgpt_client_path() -> DetectedPathInfo {
     let (is_running, running_exe) = inspect_target_process("chatgpt");
     detect_chatgpt_client_path_internal(is_running, running_exe)
@@ -1788,6 +1810,7 @@ pub fn detect_all_app_paths() -> Vec<DetectedPathInfo> {
 
     let (claude_run, claude_exe) = inspect_target_process_with_system("claude", &system);
     let (codex_run, codex_exe) = inspect_target_process_with_system("codex", &system);
+    #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
     let (chatgpt_run, chatgpt_exe) = inspect_target_process_with_system("chatgpt", &system);
     let (workbuddy_run, workbuddy_exe) = inspect_target_process_with_system("workbuddy", &system);
     let (accio_run, accio_exe) = inspect_target_process_with_system("acciowork", &system);
@@ -1797,11 +1820,17 @@ pub fn detect_all_app_paths() -> Vec<DetectedPathInfo> {
     let results = vec![
         detect_claude_cli_path_internal(claude_run, claude_exe),
         detect_codex_cli_path_internal(codex_run, codex_exe),
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        crate::mac_desktop::Client::Codex.detect(&system),
+        #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
         detect_chatgpt_client_path_internal(chatgpt_run, chatgpt_exe),
         detect_workbuddy_client_path_internal(workbuddy_run, workbuddy_exe),
         detect_accio_client_path_internal(accio_run, accio_exe),
         detect_cursor_client_path_internal(cursor_run, cursor_exe),
         detect_dsh_client_path_internal(dsh_run, dsh_exe),
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        crate::mac_desktop::Client::Claude.detect(&system),
+        #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
         detect_claude_desktop_with_system(&system),
     ];
 

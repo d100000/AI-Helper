@@ -1664,6 +1664,18 @@ fn restore_clients(
             );
             continue;
         }
+        #[cfg(all(target_os = "macos", target_arch = "aarch64", not(test)))]
+        let desktop = match crate::mac_desktop::prepare_reset(client) {
+            Ok(prepared) => prepared,
+            Err(error) => {
+                result.record(
+                    client,
+                    "failed",
+                    format!("桌面配置检查失败，已保留原设置：{error}"),
+                );
+                continue;
+            }
+        };
         let outcome: Result<(&str, &str), AppError> =
             (|| {
                 let mut patch_restored = false;
@@ -1735,6 +1747,10 @@ fn restore_clients(
                     let verify = || -> Result<Option<String>, AppError> {
                         if client == "Claude Code" {
                             crate::claude::restore_cli_onboarding()?;
+                        }
+                        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+                        if let Some(desktop) = desktop {
+                            desktop.commit()?;
                         }
                         check_restored_connection(client, state.clients.contains_key(client))
                     };

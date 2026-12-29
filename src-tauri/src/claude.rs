@@ -11,6 +11,9 @@ pub struct ClaudeConfig {
     pub config_path: String,
     pub is_installed: bool,
     pub app_path: Option<String>,
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    #[serde(default)]
+    pub desktop: crate::mac_desktop::DesktopStatus,
 }
 
 pub fn claude_config_path() -> Result<PathBuf, AppError> {
@@ -54,7 +57,7 @@ fn onboarding_marker_path() -> Result<PathBuf, AppError> {
 /// Set `hasCompletedOnboarding: true` in the state file at `state`, keeping
 /// every other field and their order. Returns whether the file was changed.
 /// A file that is not a JSON object is left alone and reported as an error.
-fn skip_onboarding_at(state: &Path, marker: &Path) -> Result<bool, AppError> {
+pub(crate) fn skip_onboarding_at(state: &Path, marker: &Path) -> Result<bool, AppError> {
     crate::safe_fs::with_file_lock(state, || {
         let raw = crate::safe_fs::read_optional_no_recovery_locked(state)?;
         let mut root = match raw.as_deref() {
@@ -70,13 +73,24 @@ fn skip_onboarding_at(state: &Path, marker: &Path) -> Result<bool, AppError> {
         if object.get(ONBOARDING_FIELD).and_then(Value::as_bool) == Some(true) {
             return Ok(false);
         }
+        // Record only the original flag, never a snapshot of projects or login data.
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        let marker_bytes: &[u8] = if object.get(ONBOARDING_FIELD) == Some(&Value::Bool(false)) {
+            b"false"
+        } else if raw.is_none() {
+            b"new"
+        } else {
+            b""
+        };
+        #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+        let marker_bytes: &[u8] = b"";
         object.insert(ONBOARDING_FIELD.into(), Value::Bool(true));
         let bytes = serde_json::to_vec_pretty(&root)?;
         // The state lock also serializes the ownership marker. Make sure we
         // can record the change before skipping the user's sign-in prompt.
         let create_marker = crate::safe_fs::read_optional_no_recovery_locked(marker)?.is_none();
         if create_marker {
-            crate::safe_fs::atomic_write_locked(marker, b"")?;
+            crate::safe_fs::atomic_write_locked(marker, marker_bytes)?;
         }
         if let Err(error) = crate::safe_fs::atomic_write_locked(state, bytes) {
             if create_marker && !error.file_was_committed(state) {
@@ -94,10 +108,10 @@ fn skip_onboarding_at(state: &Path, marker: &Path) -> Result<bool, AppError> {
 
 /// Undo the skip only if AI Helper set it. A subsequent official login
 /// now owns the onboarding state. Read it under the same lock as the flag.
-fn restore_onboarding_at(state: &Path, marker: &Path) -> Result<bool, AppError> {
-    if crate::safe_fs::read_optional_no_recovery_locked(marker)?.is_none() {
+pub(crate) fn restore_onboarding_at(state: &Path, marker: &Path) -> Result<bool, AppError> {
+    let Some(_prior) = crate::safe_fs::read_optional_no_recovery_locked(marker)? else {
         return Ok(false);
-    }
+    };
     crate::safe_fs::with_file_lock(state, || {
         let mut changed = false;
         if let Some(raw) = crate::safe_fs::read_optional_no_recovery_locked(state)? {
@@ -111,6 +125,14 @@ fn restore_onboarding_at(state: &Path, marker: &Path) -> Result<bool, AppError> 
                 .and_then(Value::as_object)
                 .is_some_and(|account| !account.is_empty());
             if !signed_in && object.remove(ONBOARDING_FIELD).is_some() {
+                #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+                if _prior == b"false" {
+                    object.insert(ONBOARDING_FIELD.into(), Value::Bool(false));
+                } else if _prior == b"new" && object.is_empty() {
+                    crate::safe_fs::remove_file_locked(state)?;
+                    crate::safe_fs::remove_file_locked(marker)?;
+                    return Ok(true);
+                }
                 crate::safe_fs::atomic_write_locked(state, serde_json::to_vec_pretty(&root)?)?;
                 changed = true;
             }
@@ -183,6 +205,8 @@ fn parse_claude_content(
         config_path: config_path.to_string(),
         is_installed,
         app_path,
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        desktop: Default::default(),
     }
 }
 
@@ -201,8 +225,6 @@ pub fn get_claude_config() -> Result<ClaudeConfig, AppError> {
             && !crate::app_paths::is_claude_desktop_path(Path::new(p))
     });
 
-    let is_installed = config_exists || claude_cli.exists || has_saved_path;
-
     let app_path = if claude_cli.exists {
         Some(claude_cli.path)
     } else if has_saved_path {
@@ -210,6 +232,13 @@ pub fn get_claude_config() -> Result<ClaudeConfig, AppError> {
     } else {
         None
     };
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    let app_path = {
+        let desktop =
+            crate::mac_desktop::Client::Claude.detect(&crate::mac_desktop::apps::system());
+        desktop.exists.then_some(desktop.path).or(app_path)
+    };
+    let is_installed = config_exists || app_path.is_some();
 
     // 仅当配置文件真实存在或应用已确认安装时才提供有效路径，避免未安装时误导呈现虚假路径
     let config_path = if config_exists || is_installed {
@@ -361,6 +390,20 @@ fn set_claude_config_inner(
 
     let path = claude_config_path()?;
     let operation = || {
+        #[cfg(all(target_os = "macos", target_arch = "aarch64", not(test)))]
+        if !api_key.trim().is_empty() {
+            let model = model
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(crate::auth::DEFAULT_CLAUDE_MODEL);
+            return crate::mac_desktop::save(
+                crate::mac_desktop::Client::Claude,
+                url.trim(),
+                api_key.trim(),
+                model,
+            );
+        }
         save_claude_settings(&path, &url, &api_key, model.as_deref())?;
         // Keep the reset gate until the marker and CLI state are consistent.
         // Tests only exercise the path-taking helpers, never a real home.

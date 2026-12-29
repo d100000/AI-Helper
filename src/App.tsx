@@ -994,28 +994,28 @@ function AppContent() {
           toast.success(
             `已为当前工具「${
               activeTool === "claude"
-                ? "Claude Code"
+                ? (isAppleSiliconMacBuild ? "Claude" : "Claude Code")
                 : activeTool === "workbuddy"
                   ? "WorkBuddy"
                   : activeTool === "acciowork"
                     ? "Accio Work"
                     : activeTool === "dsh"
                       ? "DeepSeek Harness · 国产模型分组"
-                      : "ChatGPT (Codex)"
+                      : isAppleSiliconMacBuild ? "Codex" : "ChatGPT (Codex)"
             }」成功关联 API Key：${token.name}`,
           );
         }}
         onClose={() => setTokenModalOpen(false)}
         toolName={
           activeTool === "claude"
-            ? "Claude Code"
+            ? (isAppleSiliconMacBuild ? "Claude" : "Claude Code")
             : activeTool === "workbuddy"
               ? "WorkBuddy"
               : activeTool === "acciowork"
                 ? "Accio Work"
                 : activeTool === "dsh"
                   ? "DeepSeek Harness"
-                  : "ChatGPT (Codex)"
+                  : isAppleSiliconMacBuild ? "Codex" : "ChatGPT (Codex)"
         }
         accentColor={
           activeTool === "claude"

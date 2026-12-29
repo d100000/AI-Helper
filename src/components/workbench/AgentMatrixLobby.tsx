@@ -5,6 +5,8 @@ import { hasManagedCodexConfig } from "../../types";
 import { isValidGroup, type QuickTarget as ApplyTarget } from "../../lib/quickConfig";
 import { readCardGroup } from "../../lib/useBoundTokenGroup";
 import { detectedTargets, type ProductResult } from "../../lib/groupSetup";
+import { desktopClient, downloadDesktopApp, showDesktopApp } from "../../lib/desktopApps";
+import { configIssue } from "../../lib/configIssue";
 import { CURSOR_RESTORE_NOTICE, isChatgptKeyRestoreWarning, isResetApplied, requireSavedConfig } from "../../lib/utils";
 import { BrandHero } from "./BrandHero";
 import { HomeBanner } from "./HomeBanner";
@@ -24,6 +26,7 @@ import { InitializationModal } from "../InitializationModal";
 import {
   ClaudeIcon,
   ClaudeCliIcon,
+  CodexIcon,
   CodexCliIcon,
   CursorIcon,
   WorkbuddyIcon,
@@ -48,6 +51,7 @@ import {
   patchCursorClient,
   restartTargetApp,
   openClaudeDesktop,
+  undoDesktopConfig,
   openUrl,
   previewClientRestore,
   restoreClientToOfficial,
@@ -83,7 +87,7 @@ let cachedClaudeDesktopInstalled = false;
 const PRIMARY_CARD_IDS = ["workbuddy-app", "accio-work"];
 
 /**
- * Claude 桌面版（Claude App，里面带 Code 标签页）的说明卡，装了才显示，紧跟在命令行版后面。
+ * 仅旧版布局使用的 Claude 桌面版说明卡。Apple 芯片 Mac 使用统一卡片。
  * 它和命令行版 Claude Code 是两款软件：这里仅配置命令行版，
  * 所以这张卡只说明这一点并提供「打开」，不配置、不测试、不恢复，也不放进 agents
  * （不计入已配置数量、托盘状态和「批量选择分组」）。
@@ -135,7 +139,9 @@ const RESTORE_SUMMARY: Record<string, string> = {
     "会停止本地连接服务，并删除 AI Helper 为它保存的设置。Accio Work 的账号、会话和技能不受影响。",
   "cursor-ide":
     `会停止本地连接服务，并删除 AI Helper 为 Cursor 保存的设置。${CURSOR_RESTORE_NOTICE}`,
-  "claude-cli": "会还原服务地址、认证和模型，保留其他偏好。如需重新登录，请使用 /login。",
+  "claude-cli": isAppleSiliconMacBuild
+    ? "会移除 AI Helper 创建的 Claude App 配置，恢复 CLI 的服务地址、认证和模型，保留其他个人偏好。"
+    : "会还原服务地址、认证和模型，保留其他偏好。如需重新登录，请使用 /login。",
   "codex-cli":
     "会还原服务商、密钥和模型，保留账号、会话和项目。如需重新登录，请使用 ChatGPT 账号。",
   "dsh-app": "会移除 AI Helper 管理的模型路由和密钥，官方账号和你自建的路由会保留。",
@@ -215,6 +221,7 @@ export const AgentMatrixLobby: React.FC<AgentMatrixLobbyProps> = ({
 
   const [installedTargets, setInstalledTargets] = useState<ApplyTarget[]>([]);
   const [setupTargets, setSetupTargets] = useState<ApplyTarget[]>([]);
+  const batchSetup = useRef(false);
   const { authState, authSessionGeneration, wallet } = useAuth();
   const showDashboard = isAppleSiliconMacBuild ||
     (authState.is_logged_in && !!authState.user && isSvipGroup(wallet?.group));
@@ -236,6 +243,7 @@ export const AgentMatrixLobby: React.FC<AgentMatrixLobbyProps> = ({
     if (observedSessionRef.current === authSessionGeneration) return;
     observedSessionRef.current = authSessionGeneration;
     setCardPhase({});
+    if (isAppleSiliconMacBuild) setConfirm(null);
   }, [authSessionGeneration]);
 
   // 首页软件卡片：WorkBuddy 与 Accio Work 是首屏主卡，其余收在「更多软件」
@@ -268,14 +276,12 @@ export const AgentMatrixLobby: React.FC<AgentMatrixLobbyProps> = ({
     },
     {
       id: "claude-cli",
-      installLabel: "查看安装指南",
-      // 这张卡是命令行版，和 Claude 桌面版（Claude App）是两款软件。卡片标题很窄、
-      // 长名字会被截断，所以把「命令行版」放在副标题开头，并让按钮写明「在终端里打开」
-      name: "Claude Code",
-      subtitle: "命令行版 · 在「终端」里运行",
-      openLabel: "在终端里打开 Claude Code",
-      category: "cli",
-      icon: ClaudeCliIcon,
+      installLabel: isAppleSiliconMacBuild ? "安装桌面版" : "查看安装指南",
+      name: isAppleSiliconMacBuild ? "Claude" : "Claude Code",
+      subtitle: isAppleSiliconMacBuild ? "同步配置 Claude App 和 CLI" : "命令行版 · 在「终端」里运行",
+      openLabel: isAppleSiliconMacBuild ? "打开 Claude App" : "在终端里打开 Claude Code",
+      category: isAppleSiliconMacBuild ? "desktop" : "cli",
+      icon: isAppleSiliconMacBuild ? ClaudeIcon : ClaudeCliIcon,
       status: cachedAgentsStatusMap?.["claude-cli"] ?? "unconfigured",
       toolKey: "claude",
       modelFamily: "Claude",
@@ -284,10 +290,11 @@ export const AgentMatrixLobby: React.FC<AgentMatrixLobbyProps> = ({
     },
     {
       id: "codex-cli",
-      name: "ChatGPT",
-      subtitle: "桌面端与 Codex CLI",
+      name: isAppleSiliconMacBuild ? "Codex" : "ChatGPT",
+      subtitle: isAppleSiliconMacBuild ? "配置 GPT 后直接打开 Codex" : "桌面端与 Codex CLI",
+      installLabel: isAppleSiliconMacBuild ? "安装桌面版" : undefined,
       category: "desktop",
-      icon: CodexCliIcon,
+      icon: isAppleSiliconMacBuild ? CodexIcon : CodexCliIcon,
       status: cachedAgentsStatusMap?.["codex-cli"] ?? "unconfigured",
       toolKey: "chatgpt",
       modelFamily: "GPT",
@@ -361,7 +368,7 @@ export const AgentMatrixLobby: React.FC<AgentMatrixLobbyProps> = ({
       .filter((agent) => agent.status === "installed")
       .map((agent) => [
         agent.name,
-        agent.attention
+        agent.desktop?.needs_restart ? "配置已保存，重启后生效" : agent.attention
           ? "差一步，打开窗口处理"
           : agent.appExists === false
             ? "已配置，软件未安装"
@@ -468,16 +475,42 @@ export const AgentMatrixLobby: React.FC<AgentMatrixLobbyProps> = ({
         chatgpt: codexCfgRes, cursor: cursorCfgRes, dsh: dshCfgRes };
       setUnchecked(Object.values(APPLY_TARGET_BY_CARD).filter(target => {
         if (detected.includes(target)) return configs[target].status === "rejected";
-        return !pathMap[target] || (target === "chatgpt" && !pathMap.codex);
+        return !pathMap[target] || (target === "chatgpt" && !pathMap.codex)
+          || (isAppleSiliconMacBuild && target === "claude" && !pathMap.claude_desktop);
       }));
       setInstalledTargets(detected);
       if (allPathsRes.status === "fulfilled") {
-        cachedClaudeDesktopInstalled = Boolean(pathMap["claude_desktop"]?.exists);
+        cachedClaudeDesktopInstalled = !isAppleSiliconMacBuild && Boolean(pathMap["claude_desktop"]?.exists);
         setClaudeDesktopInstalled(cachedClaudeDesktopInstalled);
       }
       chatgptAppExistsRef.current = Boolean(pathMap["chatgpt"]?.exists);
       setAgents((prev) => {
         const next = prev.map((item) => {
+          const desktop = desktopClient(item.toolKey);
+          if (desktop) {
+            const claude = desktop === "claude";
+            const cfg = claude ? claudeCfg : codexCfg;
+            const app = claude ? "claude_desktop" : "chatgpt";
+            const configured = claude ? Boolean(cfg?.api_key?.trim()) : hasManagedCodexConfig(cfg);
+            const installed = detected.includes(desktop);
+            const appExists = Boolean(pathMap[app]?.exists);
+            const mismatch = configured && (cfg?.desktop?.in_sync === false || cfg?.requires_login_repair);
+            return {
+              ...item,
+              desktop: { needs_restart: isRunning(app) && !!cfg?.desktop?.needs_restart,
+                undo_revision: cfg?.desktop?.undo_revision },
+              status: (configured ? "installed" : installed ? "unconfigured" : "uninstalled") as AgentCardItem["status"],
+              appExists,
+              running: isRunning(app),
+              configuredKey: configured ? cfg!.api_key.trim() : null,
+              configuredModel: configured ? cfg!.model?.trim() || null : null,
+              uninstalledNote: configured ? "配置已保留，安装桌面版后即可打开。" : undefined,
+              attention: mismatch ? {
+                text: claude ? "Claude App 与 CLI 配置不一致，请重新选择分组同步。" : "Codex 登录或模型配置需要重新核对。",
+                actionLabel: "同步配置",
+              } : null,
+            };
+          }
           if (item.id === "claude-cli") {
             const hasKey = Boolean(claudeCfg?.api_key && claudeCfg.api_key.trim());
             // 能不能打开只看命令行版本身：留有配置文件不代表装了软件
@@ -652,6 +685,7 @@ export const AgentMatrixLobby: React.FC<AgentMatrixLobbyProps> = ({
   const handleCardAction = (agent: AgentCardItem) => {
     if (actionInFlight.current || setupTargets.length) return;
     const target = APPLY_TARGET_BY_CARD[agent.id];
+    batchSetup.current = false;
     if (target) setSetupTargets([target]);
   };
 
@@ -753,6 +787,22 @@ export const AgentMatrixLobby: React.FC<AgentMatrixLobbyProps> = ({
 
   /** 软件正开着时，重新打开会先关闭它：先让用户确认，避免丢失手头的工作。 */
   const handleOpenApp = async (agent: AgentCardItem) => {
+    const client = desktopClient(agent.toolKey);
+    if (client) {
+      if (actionInFlight.current || setupTargets.length) return;
+      actionInFlight.current = true;
+      setOpeningAgentId(agent.id);
+      try {
+        await showDesktopApp(client, () => mountedRef.current && observedSessionRef.current === authSessionGeneration);
+      } finally {
+        actionInFlight.current = false;
+        if (mountedRef.current) {
+          setOpeningAgentId(null);
+          void refreshAgentStatuses();
+        }
+      }
+      return;
+    }
     if (agent.id === CLAUDE_DESKTOP_CARD.id) {
       void openClaudeDesktopApp(agent);
       return;
@@ -779,6 +829,8 @@ export const AgentMatrixLobby: React.FC<AgentMatrixLobbyProps> = ({
 
   /** 未安装：主推软件直接去官网下载，其余沿用应用内的安装引导。 */
   const handleInstall = async (agent: AgentCardItem) => {
+    const client = desktopClient(agent.toolKey);
+    if (client) return downloadDesktopApp(client);
     const url = OFFICIAL_DOWNLOAD_URL[agent.id];
     if (url) {
       const opened = await openUrl(url).catch(() => false);
@@ -798,6 +850,7 @@ export const AgentMatrixLobby: React.FC<AgentMatrixLobbyProps> = ({
 
   /** 配置已保存、但本地连接没有就绪：重新启动连接服务并接入。 */
   const handleResolveAttention = async (agent: AgentCardItem) => {
+    if (desktopClient(agent.toolKey)) return handleCardAction(agent);
     if (actionInFlight.current) return;
     actionInFlight.current = true;
     setOpeningAgentId(agent.id);
@@ -863,6 +916,41 @@ export const AgentMatrixLobby: React.FC<AgentMatrixLobbyProps> = ({
     }
   };
 
+  const handleUndo = (agent: AgentCardItem) => {
+    const client = desktopClient(agent.toolKey);
+    const revision = agent.desktop?.undo_revision;
+    if (!client || !revision || actionInFlight.current || setupTargets.length) return;
+    const active = () => mountedRef.current && observedSessionRef.current === authSessionGeneration;
+    setConfirm({
+      title: `撤销上次 ${agent.name} 配置？`,
+      body: `将${client === "claude" ? " Claude App 和 CLI " : " Codex "}还原到上次配置之前。只能撤销一次。`,
+      note: agent.running ? "保存手头的工作后，请手动退出并重新打开应用。" : undefined,
+      confirmLabel: "确认撤销",
+      run: async () => {
+        if (!active() || actionInFlight.current) return;
+        actionInFlight.current = true;
+        setRestoringId(agent.id);
+        try {
+          await undoDesktopConfig(client, revision);
+          if (!active()) return;
+          try { localStorage.removeItem(`bound_token_${dshBindingToolId(client)}`); } catch {}
+          setCardPhase(prev => ({ ...prev, [agent.id]: undefined }));
+          toast.success(`已撤销上次 ${agent.name} 配置`);
+        } catch (error) {
+          if (active()) toast.error("未能撤销配置", {
+            description: configIssue(error)?.message ?? "配置或备份可能已变化，请重新检测。",
+          });
+        } finally {
+          actionInFlight.current = false;
+          if (mountedRef.current) {
+            setRestoringId(null);
+            void refreshAgentStatuses();
+          }
+        }
+      },
+    });
+  };
+
   const handleRestore = async (agent: AgentCardItem) => {
     const client = RESET_CLIENT_BY_CARD[agent.id];
     if (!client || restoringId || actionInFlight.current || setupTargets.length) return;
@@ -897,6 +985,7 @@ export const AgentMatrixLobby: React.FC<AgentMatrixLobbyProps> = ({
       onOpenEnvironmentCheck();
       return;
     }
+    batchSetup.current = true;
     setSetupTargets(installedTargets);
   };
 
@@ -943,12 +1032,13 @@ export const AgentMatrixLobby: React.FC<AgentMatrixLobbyProps> = ({
       onOpenApp={(target) => void handleOpenApp(target)}
       onInstall={(target) => void handleInstall(target)}
       onRestore={(target) => void handleRestore(target)}
+      onUndo={handleUndo}
       onResolveAttention={(target) => void handleResolveAttention(target)}
       onOpenAdvanced={agent.status === "installed" && !isBusy ? openAdvanced : undefined}
     />
   );
 
-  const readyCount = agents.filter(agent => agent.status === "installed" &&
+  const verifiedCount = agents.filter(agent => agent.status === "installed" &&
     installedTargets.includes(APPLY_TARGET_BY_CARD[agent.id]) &&
     !unchecked?.includes(APPLY_TARGET_BY_CARD[agent.id]) && !agent.attention &&
     cardPhase[agent.id]?.kind !== "failed").length;
@@ -963,7 +1053,7 @@ export const AgentMatrixLobby: React.FC<AgentMatrixLobbyProps> = ({
             <h2>软件接入</h2>
             <span className="desk-count" role="status">
               {scanning ? "检测中…" : needsCheck ? `${unchecked?.length} 款待检测`
-                : `已安装 ${installedTargets.length} 款 · 已配置 ${readyCount} 款`}
+                : `已安装 ${installedTargets.length} 款 · 已配置 ${verifiedCount} 款`}
             </span>
             <button type="button" className="desk-refresh" onClick={() => void refreshAgentStatuses()}
               title="重新检测软件" aria-label="重新检测软件" disabled={scanning || isBusy}>
@@ -989,6 +1079,7 @@ export const AgentMatrixLobby: React.FC<AgentMatrixLobbyProps> = ({
             <ShieldCheck size={16} />
             <span>{needsCheck ? "部分软件状态未确认，请重新检测后再批量配置。"
               : !scanning && !installedTargets.length ? "未检测到已安装的软件。请先安装软件，或在「检查环境」中指定路径。"
+              : isAppleSiliconMacBuild ? "单独配置 Claude 或 Codex 后自动打开桌面版。一键配置所有软件只显示结果。"
               : "一键配置仅应用于已安装的软件。选择分组后自动写入并核对配置。"}</span>
             {claudeDesktopInstalled && (
               <button type="button" onClick={() => void handleOpenApp(CLAUDE_DESKTOP_CARD)}
@@ -1134,12 +1225,14 @@ export const AgentMatrixLobby: React.FC<AgentMatrixLobbyProps> = ({
         <InitializationModal
           open
           targets={setupTargets}
+          batch={batchSetup.current}
+          desktopInstalled={agents.find(agent => agent.toolKey === setupTargets[0])?.appExists}
           onClose={() => setSetupTargets([])}
           onFinish={handleFinished}
         />
       )}
 
-      {/* ── 需要用户确认的两种操作：恢复为官方、重新打开正在运行的软件 ── */}
+      {/* 撤销、恢复为官方或重新打开运行中的软件前，请用户确认。 */}
       <Dialog open={confirm !== null} onOpenChange={(open) => !open && setConfirm(null)}>
         <DialogContent className="max-w-md">
           <DialogHeader>

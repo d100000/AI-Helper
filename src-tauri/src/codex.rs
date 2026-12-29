@@ -84,6 +84,9 @@ pub struct CodexConfig {
     pub config_path: String,
     pub is_installed: bool,
     pub app_path: Option<String>,
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    #[serde(default)]
+    pub desktop: crate::mac_desktop::DesktopStatus,
 }
 
 pub fn codex_config_path() -> Result<PathBuf, AppError> {
@@ -403,6 +406,8 @@ fn parse_codex_content(
         config_path: config_path.to_string(),
         is_installed,
         app_path,
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        desktop: Default::default(),
     }
 }
 
@@ -670,7 +675,7 @@ fn apply_key_binding(doc: &mut DocumentMut, binding: KeyBinding<'_>) -> Result<(
     Ok(())
 }
 
-fn edited_codex_contents(
+pub(crate) fn edited_codex_contents(
     previous: Option<&[u8]>,
     base_url: &str,
     model: Option<&str>,
@@ -950,6 +955,15 @@ fn save_codex_config(
     let path = codex_config_path()?;
 
     let operation = || {
+        #[cfg(all(target_os = "macos", target_arch = "aarch64", not(test)))]
+        if uses_environment && !api_key.trim().is_empty() {
+            return crate::mac_desktop::save(
+                crate::mac_desktop::Client::Codex,
+                &base_url,
+                api_key.trim(),
+                model.unwrap_or(crate::auth::DEFAULT_CODEX_MODEL),
+            );
+        }
         crate::safe_fs::with_file_lock(&path, || {
             let mut capture = crate::reset::CaptureReceipt::new("Codex / ChatGPT");
             if let Err(error) = crate::reset::capture_file_locked(&mut capture, &path) {
@@ -1059,7 +1073,7 @@ fn save_codex_config(
     }
 }
 
-fn verify_saved_config(
+pub(crate) fn verify_saved_config(
     path: &Path,
     expected: &[u8],
     url: &str,

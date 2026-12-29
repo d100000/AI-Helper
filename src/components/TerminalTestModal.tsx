@@ -55,6 +55,8 @@ import { ButtonToLoaderToSuccess } from "./ui/ButtonToLoaderToSuccess";
 import { runDshConnectivityTests } from "../lib/dshQuickPayload";
 import { getGroupClientRestriction } from "../lib/groupRestrictions";
 import { isMac } from "../lib/platform";
+import { desktopClient, desktopName, showDesktopApp } from "../lib/desktopApps";
+import { verifyQuickConfig } from "../lib/verifyQuickConfig";
 import { configIssue, type LocalConfigError } from "../lib/configIssue";
 import { ConfigPermissionHelp } from "./ConfigPermissionHelp";
 import { CLAUDE_MODEL_IN_CODEX_MESSAGE, isChatgptKeyRestoreWarning, isClaudeModel } from "../lib/utils";
@@ -118,6 +120,7 @@ export function TerminalTestModal(props: TerminalTestModalProps) {
     type, url, apiKey, apiKeyGroup, usableGroup, model, mode = "apply", workbuddyPayload, workbuddyExtraModels,
     workbuddyPrune = false, workbuddyTestProtocol = "responses", accioPayload, cursorPayload, connectCursor, dshPayload,
   } = opening.props;
+  const desktop = desktopClient(type);
   // 写入和测试都是异步流程，期间父组件可能切换安静模式或更换回调，统一读取最新值
   const quietRef = useRef(quiet);
   const onFailureRef = useRef(onFailure);
@@ -299,7 +302,7 @@ export function TerminalTestModal(props: TerminalTestModalProps) {
     }
   };
 
-  const platformName =
+  const platformName = desktop ? desktopName(desktop) :
     type === "codex"
       ? "ChatGPT (Codex)"
       : type === "workbuddy"
@@ -426,7 +429,7 @@ export function TerminalTestModal(props: TerminalTestModalProps) {
       addLog(`💾 正在备份并更新 ~/.codex/config.toml 与环境变量...`, "info");
       await setCodexConfig(url, apiKey.trim(), model.trim());
       addLog("✓ 已回读并核对 ~/.codex/config.toml", "success");
-      addLog(isMac()
+      addLog(desktop ? "✓ 已核对 Codex 登录凭据。" : isMac()
         ? "✓ 密钥已存入钥匙串，登录任务会在下次登录时恢复 CUSTOM_OPENAI_API_KEY。请允许 AI Helper 后台运行，按 ⌘Q 退出 ChatGPT 后重新打开。"
         : "✓ CUSTOM_OPENAI_API_KEY 已更新，请完全退出客户端或终端后重新打开。", "success");
     } else if (type === "workbuddy") {
@@ -526,7 +529,7 @@ export function TerminalTestModal(props: TerminalTestModalProps) {
         throw new Error(`设置已保存，但 Cursor 未能接入本地服务：${bridgeErr}`);
       }
     } else {
-      addLog("💾 正在更新 ~/.claude/settings.json 中的连接设置...", "info");
+      addLog(desktop ? "正在同步 Claude App 和 CLI 的连接设置…" : "💾 正在更新 ~/.claude/settings.json 中的连接设置...", "info");
       await setClaudeConfig(url, apiKey.trim(), model.trim());
       addLog("✓ 已回读并核对 ~/.claude/settings.json", "success");
       addLog(
@@ -665,6 +668,20 @@ export function TerminalTestModal(props: TerminalTestModalProps) {
         addLog(`指定模型: ${model}`, "dim");
 
         if (!(await writeConfig())) return;
+        if (desktop) {
+          await verifyQuickConfig({ target: desktop, key: apiKey.trim(), url: url.trim(), model: model.trim() }, isActive);
+          if (!isActive()) return;
+          await onSuccess?.();
+          if (!isActive()) return;
+          setApplied(true);
+          setStatus("success");
+          const notice = await showDesktopApp(desktop, isActive, true);
+          if (isActive()) {
+            addLog(notice?.message ?? "配置已写入并核对，已打开桌面应用。", notice ? "warn" : "success");
+            if (!notice) setCountdown(8);
+          }
+          return;
+        }
         const anyRunning = isVisible() && await detectRunning();
         if (!canFinishApply()) return;
         // 等父组件从本机重新读取配置后，再展示成功、重启和测试入口。
@@ -809,7 +826,7 @@ export function TerminalTestModal(props: TerminalTestModalProps) {
                         : type === "dsh"
                           ? "DeepSeek Harness"
                           : "Claude Code"}{" "}
-                {activity === "test" ? "接口测试终端" : "配置部署终端"}
+                {activity === "test" ? "接口测试终端" : desktop ? "应用配置" : "配置部署终端"}
               </span>
             </div>
           </div>
@@ -925,7 +942,7 @@ export function TerminalTestModal(props: TerminalTestModalProps) {
         </div>
 
         {/* ── 客户端重启确认引导面板 ── */}
-        {applied && showRestartCard && status !== "running" && (
+        {!desktop && applied && showRestartCard && status !== "running" && (
           <div className="bg-[#161b22] border-t border-[#30363d] px-5 py-3.5 flex flex-col gap-2.5 flex-shrink-0 animate-fade-in">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">

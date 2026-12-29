@@ -23,6 +23,11 @@ struct Credential {
     url: String,
     key: String,
     original: String,
+    // The previous login must stay in Keychain too. Never serialize the old
+    // key to the undo receipt or build a chain of older credentials.
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    prior: Option<(String, String)>,
 }
 
 struct Paths {
@@ -254,6 +259,28 @@ pub struct Change {
 
 impl Change {
     pub fn install(home: &Path, exe: &Path, url: &str, key: &str) -> Result<Self, AppError> {
+        Self::install_inner(home, exe, url, key, None)
+    }
+
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    pub(crate) fn undo(home: &Path, exe: &Path, before: Option<&[u8]>) -> Result<Self, AppError> {
+        let (_, saved) = Paths::new(home).load()?.ok_or_else(invalid)?;
+        match saved.prior {
+            Some((url, key)) if before.is_some_and(|raw| matches_login_target(raw, &url)) => {
+                Self::install(home, exe, &url, &key)
+            }
+            Some(_) => Err(invalid()),
+            None => Self::install(home, exe, "", ""),
+        }
+    }
+
+    pub(crate) fn install_inner(
+        home: &Path,
+        exe: &Path,
+        url: &str,
+        key: &str,
+        _undo_from: Option<&[u8]>,
+    ) -> Result<Self, AppError> {
         let paths = Paths::new(home);
         let agent = paths.agent()?;
         let old_ref = safe_fs::read_optional_no_recovery_locked(&paths.reference)
@@ -284,6 +311,13 @@ impl Change {
             let credential = Credential {
                 url: url.into(),
                 key: key.into(),
+                #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+                prior: previous
+                    .as_ref()
+                    .filter(|value| {
+                        _undo_from.is_some_and(|raw| matches_login_target(raw, &value.url))
+                    })
+                    .map(|value| (value.url.clone(), value.key.clone())),
                 original: previous
                     .map(|value| value.original)
                     .unwrap_or_else(|| change.old_session.clone()),
@@ -387,7 +421,11 @@ pub fn read_for_config(content: &str) -> Result<(String, bool), AppError> {
     read_for_config_at(content, &home()?, &std::env::current_exe()?)
 }
 
-fn read_for_config_at(content: &str, home: &Path, exe: &Path) -> Result<(String, bool), AppError> {
+pub(crate) fn read_for_config_at(
+    content: &str,
+    home: &Path,
+    exe: &Path,
+) -> Result<(String, bool), AppError> {
     let paths = Paths::new(home);
     let mut requires_login_repair = false;
     let key = crate::codex::legacy_key_for_content(content, |_| {

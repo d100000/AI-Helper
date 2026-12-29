@@ -3,6 +3,7 @@ import { toast } from "sonner";
 import { Loader2, RefreshCw, Server, CheckCircle2, KeyRound, Cpu } from "lucide-react";
 import { OpenAIIcon } from "./BrandIcons";
 import { getCodexConfig } from "../lib/api";
+import { isAppleSiliconMacBuild } from "../lib/platform";
 import { ConfigPathBar } from "./ConfigPathBar";
 import { GroupConfigEntry, type GroupPanelProps } from "./GroupConfigEntry";
 import { ChannelGroupMonitor } from "./ChannelGroupMonitor";
@@ -23,7 +24,10 @@ export function ChatGPTPanel({ onSelectGroup }: GroupPanelProps) {
   const { group: apiKeyGroup } = useBoundTokenGroup("chatgpt", apiKey);
   const modelIsClaude = isClaudeModel(model);
   const requiresLoginRepair = config?.requires_login_repair;
-  const summaryIssue = modelIsClaude ? "需更换模型" : requiresLoginRepair ? "需修复登录项" : null;
+  const name = isAppleSiliconMacBuild ? "Codex" : "ChatGPT";
+  const summaryIssue = modelIsClaude ? "需更换模型" : requiresLoginRepair ? "需修复登录项"
+    : !isAppleSiliconMacBuild ? null : !config?.desktop?.in_sync ? "待同步"
+    : config.desktop.needs_restart ? "待重启" : null;
 
   const load = async () => {
     setLoading(true);
@@ -59,7 +63,7 @@ export function ChatGPTPanel({ onSelectGroup }: GroupPanelProps) {
       <div className="flex flex-col items-center justify-center flex-1 h-full min-h-[300px] gap-3">
         <Loader2 className="animate-spin text-black dark:text-white" size={36} />
         <span className="text-xs text-slate-500 dark:text-gray-400 animate-pulse">
-          正在读取 ChatGPT 本地配置文件...
+          正在读取 {name} 本地配置文件...
         </span>
       </div>
     );
@@ -76,14 +80,15 @@ export function ChatGPTPanel({ onSelectGroup }: GroupPanelProps) {
           <div>
             <div className="flex items-center gap-2">
               <h1 className="text-base font-bold text-slate-900 dark:text-white">
-                ChatGPT 接入配置
+                {name} 接入配置
               </h1>
               <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-neutral-100 text-neutral-800 border border-neutral-200 dark:bg-white/10 dark:text-white dark:border-white/20">
                 OpenAI Protocol
               </span>
             </div>
             <p className="text-xs text-slate-500 dark:text-gray-400 mt-0.5">
-              查看 ChatGPT 与 Codex 共用的本地配置，或选择分组更新模型。
+              {isAppleSiliconMacBuild ? "选择分组更新 GPT 模型，核对后自动打开 Codex。"
+                : "查看 ChatGPT 与 Codex 共用的本地配置，或选择分组更新模型。"}
             </p>
           </div>
         </div>
@@ -205,8 +210,10 @@ export function ChatGPTPanel({ onSelectGroup }: GroupPanelProps) {
                   <div className={cn("w-1.5 h-1.5 rounded-full flex-shrink-0", summaryIssue ? "bg-red-500" : "bg-emerald-500")} />
                   <span className="leading-relaxed">
                     {requiresLoginRepair
-                      ? "macOS 登录项或当前会话与已保存的密钥不一致。请点击「选择分组」重新配置，再重启 ChatGPT。"
-                      : "ChatGPT 会在每次启动时自动加载此配置文件。"}
+                      ? `macOS 登录项或当前会话与已保存的密钥不一致。请点击「选择分组」重新配置，再重启 ${name}。`
+                      : isAppleSiliconMacBuild && !config?.desktop?.in_sync ? "请重新选择分组，核对 Codex 配置。"
+                      : isAppleSiliconMacBuild && config?.desktop?.needs_restart ? "请保存工作，退出并重新打开 Codex 后生效。"
+                      : `${name} 会在每次启动时自动加载此配置文件。`}
                   </span>
                 </div>
               </div>
@@ -214,7 +221,7 @@ export function ChatGPTPanel({ onSelectGroup }: GroupPanelProps) {
 
             {/* 实时通道分组健康监控面板（概览模式直接呈现） */}
             <ChannelGroupMonitor
-              toolName="ChatGPT"
+              toolName={name}
               toolId="chatgpt"
               accentColor="blue"
               hasConfiguredKey={Boolean(apiKey?.trim())}

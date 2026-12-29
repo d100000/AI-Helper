@@ -9,6 +9,7 @@ import { applyGroup, detectedTargets, PRODUCT_NAMES, type ProductResult } from "
 import { getValidGroupRatio, groupPickerRates, useGroupPricing } from "../lib/groupPricing";
 import { getGroupClientRestriction } from "../lib/groupRestrictions";
 import { isSvipGroup } from "../lib/membership";
+import { desktopClient, desktopName, downloadDesktopApp, showDesktopApp, type DesktopNotice } from "../lib/desktopApps";
 import { isAppleSiliconMacBuild } from "../lib/platform";
 import { isValidGroup, QUICK_GROUP, type QuickTarget } from "../lib/quickConfig";
 import { useAuth } from "../lib/useAuth";
@@ -18,6 +19,9 @@ interface InitializationModalProps {
   open: boolean;
   /** Omitted for the environment page, which configures detected clients only. */
   targets?: QuickTarget[];
+  /** Preserve the original intent even if only one app is installed or needs a retry. */
+  batch?: boolean;
+  desktopInstalled?: boolean;
   onClose: () => void;
   onFinish?: (results: ProductResult[], group: string) => void;
 }
@@ -34,7 +38,7 @@ function discountLabel(current: number, offer: number) {
   return `${Math.abs(rounded - discount) < 1e-8 ? "" : "约"}${rounded} 折`;
 }
 
-export function InitializationModal({ open, targets, onClose, onFinish }: InitializationModalProps) {
+export function InitializationModal({ open, targets, batch, desktopInstalled, onClose, onFinish }: InitializationModalProps) {
   const { authState, wallet, authSessionGeneration, loginModalOpen, setLoginModalOpen } = useAuth();
   const user = authState.is_logged_in ? authState.user?.id : undefined;
   const { pricingInfo, setPricing } = useGroupPricing(user ? wallet?.group : null);
@@ -47,13 +51,15 @@ export function InitializationModal({ open, targets, onClose, onFinish }: Initia
   const [chosen, setChosen] = useState("");
   const [progress, setProgress] = useState<{target: QuickTarget; text: string} | null>(null);
   const [results, setResults] = useState<ProductResult[]>([]);
+  const [launchNotice, setLaunchNotice] = useState<DesktopNotice>();
   const [refresh, setRefresh] = useState(0);
   const retry = useRef<{ identity: string; products: QuickTarget[] } | null>(null);
   const generation = useRef(0);
   const busy = useRef(false);
   const targetKey = targets?.join(",");
+  const desktop = !batch && targets?.length === 1 ? desktopClient(targets[0]) : undefined;
   const session = useRef("");
-  const identity = JSON.stringify([open, user, authSessionGeneration, targetKey]);
+  const identity = JSON.stringify([open, user, authSessionGeneration, targetKey, batch]);
   session.current = identity;
 
   useEffect(() => {
@@ -67,6 +73,7 @@ export function InitializationModal({ open, targets, onClose, onFinish }: Initia
     setPricing(null);
     setProducts([]);
     setResults([]);
+    setLaunchNotice(undefined);
     setProgress(null);
     setView("loading");
     setError("");
@@ -141,6 +148,20 @@ export function InitializationModal({ open, targets, onClose, onFinish }: Initia
   const needsRelaunch = view === "result" && results.some(item => item.issue === "install")
     && results.every(item => item.ok || item.issue === "install");
   const canRetry = view === "result" && !needsRelaunch && results.some(item => !item.ok && item.issue);
+  const retryOpen = async () => {
+    if (!desktop || busy.current || session.current !== identity || !launchNotice) return;
+    busy.current = true;
+    const revision = ++generation.current;
+    const active = () => revision === generation.current && session.current === identity;
+    try {
+      const notice = await showDesktopApp(desktop, active, true);
+      if (!active()) return;
+      if (!notice) return onClose();
+      setLaunchNotice(notice);
+    } finally {
+      if (active()) busy.current = false;
+    }
+  };
   const choose = async (group: string) => {
     if (view !== "choose" && !(canRetry && group === chosen)) return;
     if (!user || session.current !== identity || busy.current || !products.length || !options.includes(group)) return;
@@ -159,9 +180,19 @@ export function InitializationModal({ open, targets, onClose, onFinish }: Initia
         (target, text) => { if (active()) setProgress({ target, text }); },
         item => { if (active()) setResults(prev => [...prev, item]); });
       if (!active()) return;
-      setResults([...kept, ...completed]);
-      setView("result");
+      if (!desktop || completed.length !== 1 || completed[0].target !== desktop || !completed[0].ok) {
+        setResults([...kept, ...completed]);
+        setView("result");
+        onFinish?.(completed, group);
+        return;
+      }
       onFinish?.(completed, group);
+      const notice = await showDesktopApp(desktop, active, true);
+      if (!active()) return;
+      if (!notice) return onClose();
+      setLaunchNotice(notice);
+      setResults(completed);
+      setView("result");
     } catch {
       if (!active()) return;
       setError("配置未能完成，请重新读取分组后重试。");
@@ -207,6 +238,8 @@ export function InitializationModal({ open, targets, onClose, onFinish }: Initia
           <DialogDescription className="mt-2 break-words text-[13px] leading-5">
             {login ? "登录 Bob API 后即可查看可用分组。" :
               running || done ? `${chosen} · ${done ? `${success}/${products.length} 款软件核对通过` : "正在应用分组设置"}` :
+              desktop && desktopInstalled === false ? `仅检测到 CLI。可先保存配置，安装 ${desktopName(desktop)} 后再打开。` :
+              desktop ? `${desktop === "claude" ? "同步配置 Claude App 和 CLI" : "配置 Codex"}，核对后自动打开 ${desktopName(desktop)}。` :
               names ? `为 ${names} 选择分组。点击后自动配置并复核。` : "读取当前账号可用的分组。"}
           </DialogDescription>
         </div>
@@ -317,7 +350,7 @@ export function InitializationModal({ open, targets, onClose, onFinish }: Initia
                       <p className="text-sm font-semibold">{PRODUCT_NAMES[target]}</p>
                       <p className={cn("mt-0.5 break-words text-xs leading-5 text-slate-500 dark:text-neutral-400",
                         result && !result.ok && "text-amber-700 dark:text-amber-400")}>
-                        {result?.message ?? (active ? progress.text : "等待配置")}
+                        {launchNotice?.message ?? result?.message ?? (active ? progress.text : "等待配置")}
                       </p>
                       {done && result?.detail && (
                         <ConfigPermissionHelp target={target} issue={result.issue} message={result.message} detail={result.detail} />
@@ -339,6 +372,14 @@ export function InitializationModal({ open, targets, onClose, onFinish }: Initia
                 </button>
               </div>
             ) : done && <div className="flex shrink-0 items-center justify-end gap-4 px-6 pb-5 pt-3">
+              {desktop && launchNotice?.kind === "missing" && (
+                <button type="button" onClick={() => void downloadDesktopApp(desktop)}
+                  className="text-sm font-medium text-blue-600 hover:underline dark:text-blue-400">下载桌面版</button>
+              )}
+              {desktop && launchNotice && launchNotice.kind !== "restart_needed" && (
+                <button type="button" onClick={() => void retryOpen()}
+                  className="text-sm font-medium text-blue-600 hover:underline dark:text-blue-400">重试打开</button>
+              )}
               {success < products.length && !needsRelaunch && (
                 <button type="button" onClick={close} className="text-sm text-slate-600 dark:text-neutral-300">关闭</button>
               )}

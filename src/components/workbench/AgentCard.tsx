@@ -34,6 +34,8 @@ export interface AgentCardItem {
   appExists?: boolean;
   /** 软件当前是否正在运行 */
   running?: boolean;
+  /** 只由 Mac 桌面应用卡片提供。 */
+  desktop?: { needs_restart: boolean; undo_revision?: string | null };
   /** 「打开」按钮的文案；默认「打开 软件名」。打开方式容易误会时写明，例如「在终端里打开 …」 */
   openLabel?: string;
   /** 未安装时主按钮的文案；默认「去官网下载」，走应用内安装引导的软件用「查看安装方法」 */
@@ -82,6 +84,7 @@ interface AgentCardProps {
   onOpenApp: (agent: AgentCardItem) => void;
   onInstall: (agent: AgentCardItem) => void;
   onRestore: (agent: AgentCardItem) => void;
+  onUndo?: (agent: AgentCardItem) => void;
   onResolveAttention: (agent: AgentCardItem) => void;
   /** 打开这款软件的本地管理面板 */
   onOpenAdvanced?: (agent: AgentCardItem) => void;
@@ -135,7 +138,7 @@ function describe(
       : "";
     if (agent.attention) {
       return {
-        badge: "差一步",
+        badge: agent.desktop ? "待同步" : "差一步",
         badgeDot: amber,
         sentence: agent.attention.text,
         tone: "warn",
@@ -155,6 +158,18 @@ function describe(
     }
     const where = agent.doneHint ? `${agent.doneHint}` : "";
     const doneText = phase?.kind === "done" ? phase.text : null;
+    if (agent.desktop) {
+      const restart = agent.desktop.needs_restart;
+      return {
+        badge: restart ? "待重启" : doneText ? "配置成功" : "已配置",
+        badgeDot: restart ? amber : green,
+        sentence: restart ? `请保存工作，退出并重新打开 ${agent.name} 后生效。` : doneText || `已配置好${model}`,
+        tone: restart ? "warn" : "good",
+        mainLabel: opening ? "正在打开…" : agent.running ? `切回 ${agent.name}` : agent.openLabel ?? `打开 ${agent.name}`,
+        mainAction: "open",
+        busy: opening,
+      };
+    }
     return {
       badge: doneText ? "配置成功" : "已配置",
       badgeDot: green,
@@ -240,6 +255,7 @@ export const AgentCard: React.FC<AgentCardProps> = ({
   onOpenApp,
   onInstall,
   onRestore,
+  onUndo,
   onResolveAttention,
   onOpenAdvanced,
 }) => {
@@ -255,19 +271,21 @@ export const AgentCard: React.FC<AgentCardProps> = ({
   };
 
   if (size === "desk") {
-    const missing = detection === "missing";
+    const cliOnly = Boolean(agent.desktop && detection === "present" && !agent.appExists);
+    const missing = detection === "missing" || (!!agent.desktop && view.mainAction === "install");
     const uncertain = detection === "unknown" || detection === "checking";
-    const failed = phase?.kind === "failed" || !!agent.attention;
+    const failed = phase?.kind === "failed" || !!agent.attention || !!agent.desktop?.needs_restart;
     const state = uncertain ? "unknown" : missing ? "missing" : failed ? "attention" : configured ? "ready" : "pending";
     const badge = uncertain ? detection === "checking" ? "检测中" : "待检测"
-      : missing ? "未安装" : failed ? view.badge : configured ? view.badge : "待配置";
+      : cliOnly && !failed ? "仅装 CLI" : missing ? "未安装" : failed || configured ? view.badge : "待配置";
     const StatusIcon = state === "ready" ? CheckCircle2
       : state === "attention" ? CircleAlert : state === "missing" ? Download : CircleDashed;
-    const group = state === "ready" ? groupName : undefined;
+    const group = state === "ready" || (cliOnly && !failed && configured) ? groupName : undefined;
     const modelCount = agent.configuredModelCount ?? 0;
     const detail = uncertain ? detection === "checking" ? "正在检查安装路径与配置…" : "未能确认软件状态，请重新检测。"
-      : missing ? agent.uninstalledNote || (configured ? "已保留配置，安装后可继续使用。" : agent.subtitle)
+      : missing && !group ? agent.uninstalledNote || (configured ? "已保留配置，安装后可继续使用。" : agent.subtitle)
       : failed || (phase && !group) ? view.sentence
+      : cliOnly && !configured ? "可以先配置，安装桌面版后再打开。"
       : configured ? agent.configuredModel
         ? `${agent.configuredModel}${modelCount > 1 ? ` 等 ${modelCount} 个模型` : ""}`
         : "已配置可用模型"
@@ -275,6 +293,7 @@ export const AgentCard: React.FC<AgentCardProps> = ({
     const mainLabel = restoring ? "正在恢复…" : uncertain ? "重新检测"
       : missing ? agent.installLabel ?? "去官网下载"
       : view.mainAction !== "open" || opening ? view.mainLabel
+      : agent.desktop ? agent.running ? "切回" : "打开"
       : agent.running ? "重新打开" : agent.toolKey === "claude" ? "在终端打开" : "打开";
     const ActionIcon = opening || restoring ? Loader2 : uncertain ? RefreshCw : missing ? Download
       : view.mainAction === "open" ? ArrowUpRight : view.mainAction === "attention" ? RefreshCw : Layers;
@@ -301,7 +320,7 @@ export const AgentCard: React.FC<AgentCardProps> = ({
           </button>
           {configured && !uncertain && (
             <>
-              {!missing && phase?.kind !== "failed" && (
+              {(!missing || (agent.desktop && detection === "present")) && !(agent.desktop && agent.attention) && phase?.kind !== "failed" && (
                 <button type="button" className="desk-switch" disabled={disabled || restoring}
                   onClick={() => onConfigure(agent)}>切换分组</button>
               )}
@@ -316,6 +335,13 @@ export const AgentCard: React.FC<AgentCardProps> = ({
                     {onOpenAdvanced && agent.toolKey && (
                       <Popover.Close asChild>
                         <button type="button" onClick={() => onOpenAdvanced(agent)}><Settings2 size={15} />本地管理</button>
+                      </Popover.Close>
+                    )}
+                    {onUndo && agent.desktop?.undo_revision && (
+                      <Popover.Close asChild>
+                        <button type="button" disabled={disabled || restoring} onClick={() => onUndo(agent)}>
+                          <RotateCcw size={15} />撤销上次配置
+                        </button>
                       </Popover.Close>
                     )}
                     <Popover.Close asChild>

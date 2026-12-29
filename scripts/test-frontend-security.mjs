@@ -233,6 +233,7 @@ class Harness {
         if (name.endsWith("/testFailure")) return load("src/lib/testFailure.ts");
         if (name.endsWith("/dshQuickPayload")) return load("src/lib/dshQuickPayload.ts");
         if (name.endsWith("/workbuddyQuick")) return load("src/lib/workbuddyQuick.ts");
+        if (name.endsWith("/desktopApps")) return load("src/lib/desktopApps.ts");
         if (name.endsWith("/groupSetup")) return load("src/lib/groupSetup.ts");
         if (name.endsWith("/configIssue")) return load("src/lib/configIssue.ts");
         if (name.endsWith("/verifyQuickConfig")) return load("src/lib/verifyQuickConfig.ts");
@@ -2755,12 +2756,14 @@ test("Mac shows safe config diagnostics, manual fallback and a single retry for 
   env.impl.fetchDshModels = () => ["claude-sonnet-5-5", "gpt-new"];
   env.api.setClaudeConfig = async () => writes.push("claude");
   env.api.getClaudeConfig = async () => ({ config_exists: true, api_key: autoToken.key,
+    desktop: { in_sync: true, needs_restart: false, undo_revision: null },
     base_url: "https://api.bob-api.com/", model: "claude-sonnet-5-5" });
   let saved;
   env.api.setCodexConfig = async (base_url, api_key, model) => {
     writes.push("chatgpt");
     if (writes.length === 2) throw "Permission denied (os error 13) /Users/private-test sk-do-not-show";
-    saved = { base_url, api_key, model, config_exists: true, requires_login_repair: false, requires_key_migration: false };
+    saved = { base_url, api_key, model, config_exists: true, requires_login_repair: false, requires_key_migration: false,
+      desktop: { in_sync: true, needs_restart: false, undo_revision: null } };
   };
   env.api.getCodexConfig = async () => saved;
   const wait = deferred();
@@ -2775,7 +2778,7 @@ test("Mac shows safe config diagnostics, manual fallback and a single retry for 
   assert.match(textOf(help.tree), /共享与权限/);
   assert.doesNotMatch(textOf(help.tree), /Windows|完全磁盘访问/);
   findButton(help.tree, "复制错误").props.onClick(); await settle(help);
-  assert.match(env.clipboard[0], /macOS.*ChatGPT \/ Codex[\s\S]*系统错误 13[\s\S]*~\/.codex\/config.toml/);
+  assert.match(env.clipboard[0], /macOS · Codex[\s\S]*系统错误 13[\s\S]*~\/.codex\/config.toml/);
   const open = findButton(help.tree, "打开文件与文件夹设置").props.onClick;
   open(); open(); await settle(help);
   assert.deepEqual(opened, ["mac_files_folders"]);
@@ -2853,11 +2856,161 @@ test("Mac manual configuration displays safe diagnostics and clears them when th
   assert.equal(props.target, "chatgpt");
   assert.doesNotMatch(JSON.stringify([props, env.notices, textOf(h.tree)]), /sk-do-not-show/);
   env.api.setCodexConfig = async () => {};
-  env.api.checkAppProcessStatus = async () => false;
-  findButton(h.tree, "重试写入").props.onClick(); await settle(h);
+  env.api.getCodexConfig = async () => ({config_exists:true, base_url:"https://fake.example/", api_key:"sk-fake",
+    model:"gpt-new", requires_login_repair:false, requires_key_migration:false,
+    desktop:{in_sync:true, needs_restart:false, undo_revision:null}});
+  const opens = [];
+  env.api.openDesktopApp = async client => { opens.push(client); return "opened"; };
+  env.api.checkAppProcessStatus = async () => { throw new Error("desktop saves do not restart"); };
+  findButton(h.tree, "重试写入").props.onClick(); await finishGroupChecks(h);
+  assert.deepEqual(opens, ["chatgpt"]);
+  assert.doesNotMatch(textOf(h.tree), /启动终端|重启客户端|启动 Codex CLI/);
   assert.equal(panelNodes(h.tree, "ConfigPermissionHelp").length, 0);
   assert.match(textOf(h.tree), /配置已写入/);
   h.unmount();
+});
+
+function desktopFixture(target, outcome = "opened") {
+  const env = environment(), events = [];
+  env.mac = env.appleSilicon = true;
+  const claude = target === "claude";
+  env.api.ensureUserToken = async () => autoToken;
+  env.impl.fetchDshModels = () => [claude ? "claude-picked" : "gpt-new"];
+  const desktop = { in_sync: true, needs_restart: false, undo_revision: "current" };
+  let saved;
+  env.api[claude ? "setClaudeConfig" : "setCodexConfig"] = async (base_url, api_key, model) => {
+    events.push("save");
+    saved = { config_exists: true, api_key, model, base_url, desktop,
+      requires_login_repair: false, requires_key_migration: false };
+  };
+  env.api[claude ? "getClaudeConfig" : "getCodexConfig"] = async () => {
+    events.push("read");
+    return saved;
+  };
+  env.api.openDesktopApp = async client => {
+    events.push("open " + client);
+    if (outcome === "failed") throw new Error("sk-private /Users/private-test");
+    return outcome;
+  };
+  env.api.restartTargetApp = env.api.executeInTerminal = env.api.openClaudeDesktop = async () => events.push("legacy launch");
+  return { env, events, desktop };
+}
+
+test("Mac single config opens exactly one desktop app after verification, even with a repeated click", async () => {
+  for (const target of ["claude", "chatgpt"]) {
+    const { env, events } = desktopFixture(target);
+    const h = await groupPicker(env, [target], { onClose: () => events.push("close") });
+    assert.match(textOf(h.tree), target === "claude" ? /Claude App 和 CLI.*自动打开 Claude App/ : /自动打开 Codex/);
+    const click = findButton(h.tree, "auto默认").props.onClick;
+    click(); click();
+    await settle(h);
+    assert.deepEqual(events, ["save","read"]);
+    await finishGroupChecks(h);
+    assert.deepEqual(events, ["save","read","read","open " + target,"close"]);
+    h.unmount();
+  }
+});
+
+test("Mac stale sessions, inconsistent desktop profiles and batch selections never auto-launch", async () => {
+  for (const mode of ["stale","mismatch","different revision","batch"]) {
+    const { env, events, desktop } = desktopFixture("claude");
+    const h = await groupPicker(env, ["claude"], { batch: mode === "batch" });
+    if (mode === "mismatch") desktop.in_sync = false;
+    findButton(h.tree, "auto默认").props.onClick();
+    await settle(h);
+    if (mode === "stale") { env.changeAuth(2); h.render(); }
+    if (mode === "different revision") desktop.undo_revision = "second";
+    await settle(h); env.advance(500); await settle(h);
+    if (mode === "different revision") desktop.undo_revision = "third";
+    await finishGroupChecks(h);
+    assert.ok(!events.some(event => event.includes("open") || event === "legacy launch"));
+    assert.equal(events.filter(event => event === "save").length, 1);
+    if (mode === "batch") assert.match(textOf(h.tree), /配置成功/);
+    else assert.ok(!env.storage.has("bound_token_claude"));
+    h.unmount();
+  }
+});
+
+test("Mac missing, failed and already-open desktop apps keep the verified save and retry opening only", async () => {
+  for (const [outcome, message] of [["missing", /未找到 Codex/], ["failed", /Codex 未能打开/],
+    ["restart_needed", /已切回 Codex.*退出并重新打开/]]) {
+    const { env, events } = desktopFixture("chatgpt", outcome);
+    const h = await groupPicker(env, ["chatgpt"], { desktopInstalled: outcome !== "missing" });
+    if (outcome === "missing") assert.match(textOf(h.tree), /仅检测到 CLI/);
+    await selectGroup(h);
+    assert.deepEqual(events, ["save","read","read","open chatgpt"]);
+    assert.match(textOf(h.tree), message);
+    assert.match(textOf(h.tree), /配置成功/);
+    assert.doesNotMatch(textOf(h.tree) + JSON.stringify(env.notices), /配置失败|sk-private|private-test|启动终端/);
+    assert.equal(findButton(h.tree, "重试配置"), undefined);
+    if (outcome === "missing") {
+      const urls = [];
+      env.impl.openUrl = url => { urls.push(url); return true; };
+      findButton(h.tree, "下载桌面版").props.onClick(); await settle(h);
+      assert.deepEqual(urls, ["https://chatgpt.com/download/"]);
+    }
+    const retry = findButton(h.tree, "重试打开");
+    if (outcome === "restart_needed") assert.equal(retry, undefined);
+    else {
+      env.api.openDesktopApp = async client => { events.push("retry " + client); return "opened"; };
+      retry.props.onClick(); retry.props.onClick(); await settle(h);
+      assert.deepEqual(events, ["save","read","read","open chatgpt","retry chatgpt"]);
+    }
+    h.unmount();
+  }
+});
+
+test("Mac desktop-only clients have a single card, focus without restart, and support scoped undo", async () => {
+  for (const target of ["claude", "chatgpt"]) {
+    const { env, events, desktop } = desktopFixture(target, "activated");
+    const claude = target === "claude";
+    const app = claude ? "claude_desktop" : "chatgpt";
+    const name = claude ? "Claude" : "Codex";
+    const configs = { [claude ? "claude" : "codex"]: {
+      ...written, base_url: "https://api.bob-api.com", model: claude ? "claude-picked" : "gpt-new", desktop,
+    }};
+    const lobby = await mountLobby({ env, detected: [app], running: [app], configs });
+    const card = lobby.card(claude ? "claude-cli" : "codex-cli");
+    assert.equal(card.agent.name, name);
+    assert.equal(card.detection, "present");
+    assert.equal(lobby.card("claude-desktop"), undefined);
+    assert.doesNotMatch(textOf(lobby.h.tree), /命令行版|打开 Claude 桌面版/);
+    const view = await cardView(card);
+    assert.doesNotMatch(view.text, /终端|重新打开/);
+    const focus = view.link("切回").props.onClick;
+    focus(); focus(); await settle(lobby.h);
+    assert.deepEqual(events, ["open " + target]);
+    assert.equal(findButton(lobby.h.tree, "重新打开"), undefined);
+    env.api.undoDesktopConfig = async (client, revision) => events.push("undo " + client + " " + revision);
+    view.link("撤销上次配置").props.onClick(); await settle(lobby.h);
+    assert.equal(events.length, 1);
+    findButton(lobby.h.tree, "确认撤销").props.onClick(); await settle(lobby.h);
+    assert.equal(events[1], "undo " + target + " current");
+    findButton(lobby.h.tree, "一键配置所有软件").props.onClick(); await settle(lobby.h);
+    const { batch, targets } = lobby.nodes("InitializationModal")[0].props;
+    assert.equal(batch, true);
+    assert.deepEqual([...targets], [target]);
+    lobby.h.unmount();
+  }
+});
+
+test("Mac CLI-only installations can be configured but primary action goes to desktop download", async () => {
+  for (const cli of ["claude", "codex"]) {
+    const { env, events, desktop } = desktopFixture(cli === "claude" ? "claude" : "chatgpt");
+    env.impl.openUrl = url => { events.push(url); return true; };
+    const configs = { [cli]: { ...written, base_url:"https://api.bob-api.com", model:"example", desktop } };
+    const lobby = await mountLobby({env, detected:[cli], configs});
+    const card = lobby.card(cli + "-cli");
+    const view = await cardView(card);
+    assert.equal(card.detection, "present");
+    assert.match(view.text, /仅装 CLI/);
+    assert.match(textOf(lobby.h.tree), /已配置 1 款/);
+    assert.doesNotMatch(view.text, /在终端打开|重新打开/);
+    assert.ok(view.link("切换分组"));
+    view.link("安装桌面版").props.onClick(); await settle(lobby.h);
+    assert.deepEqual(events, [cli === "claude" ? "https://claude.com/download" : "https://chatgpt.com/download/"]);
+    lobby.h.unmount();
+  }
 });
 
 test("home page shows the Claude desktop app as its own card that is only ever opened", async () => {
@@ -2980,9 +3133,10 @@ test("Mac cards keep verified group names offline after success expires and afte
   env.api.ensureUserToken = async () => ({ ...autoToken, group: "target" });
   const configs = {};
   env.api.setClaudeConfig = async (base_url, api_key, model) => {
-    configs.claude = { ...leftover, base_url, api_key, model };
+    configs.claude = { ...leftover, base_url, api_key, model, desktop: { in_sync: true, needs_restart: false, undo_revision: null } };
   };
-  const options = { env, detected: ["claude"], configs };
+  env.api.openDesktopApp = async () => "opened";
+  const options = { env, detected: ["claude", "claude_desktop"], configs };
   const lobby = await mountLobby(options);
   const card = lobby.card("claude-cli");
   card.onConfigure(card.agent); await settle(lobby.h);

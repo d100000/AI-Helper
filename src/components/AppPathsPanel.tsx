@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
+import { isAppleSiliconMacBuild } from "../lib/platform";
+import { downloadDesktopApp, showDesktopApp } from "../lib/desktopApps";
 import {
   FolderGit2,
   RefreshCw,
@@ -430,6 +432,12 @@ export function AppPathsPanel() {
   ) => {
     setLaunchingType(type);
     try {
+      if (isAppleSiliconMacBuild && type === "chatgpt") {
+        await showDesktopApp("chatgpt", () => true);
+        const app = await detectAppPath("chatgpt").catch(() => null);
+        if (app) setChatgptRunning(Boolean(app.is_running));
+        return;
+      }
       const custom =
         type === "claude"
           ? claudePath
@@ -1114,7 +1122,7 @@ export function AppPathsPanel() {
                   type="text"
                   value={claudePath}
                   onChange={(e) => setClaudePath(e.target.value)}
-                  placeholder="例如: C:\Users\Administrator\AppData\Roaming\npm\claude.cmd"
+                  placeholder={isAppleSiliconMacBuild ? "~/.local/bin/claude" : String.raw`例如: C:\Users\Administrator\AppData\Roaming\npm\claude.cmd`}
                   className="w-full text-xs font-mono px-3 py-2 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50/70 dark:bg-black/30 text-slate-800 dark:text-gray-200 focus:outline-none focus:border-black dark:focus:border-white focus:ring-1 focus:ring-black/20 dark:focus:ring-white/20"
                 />
               </div>
@@ -1179,7 +1187,7 @@ export function AppPathsPanel() {
                     size={12}
                     className={launchingType === "claude" ? "animate-spin" : ""}
                   />
-                  <span>测试启动</span>
+                  <span>{isAppleSiliconMacBuild ? "在终端打开" : "测试启动"}</span>
                 </button>
               </div>
             </div>
@@ -1383,7 +1391,7 @@ export function AppPathsPanel() {
                   type="text"
                   value={codexPath}
                   onChange={(e) => setCodexPath(e.target.value)}
-                  placeholder="例如: C:\Users\Administrator\AppData\Roaming\npm\codex.cmd"
+                  placeholder={isAppleSiliconMacBuild ? "/opt/homebrew/bin/codex" : String.raw`例如: C:\Users\Administrator\AppData\Roaming\npm\codex.cmd`}
                   className="w-full text-xs font-mono px-3 py-2 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50/70 dark:bg-black/30 text-slate-800 dark:text-gray-200 focus:outline-none focus:border-black dark:focus:border-white focus:ring-1 focus:ring-black/20 dark:focus:ring-white/20"
                 />
               </div>
@@ -1448,7 +1456,7 @@ export function AppPathsPanel() {
                     size={12}
                     className={launchingType === "codex" ? "animate-spin" : ""}
                   />
-                  <span>测试启动</span>
+                  <span>{isAppleSiliconMacBuild ? "在终端打开" : "测试启动"}</span>
                 </button>
               </div>
             </div>
@@ -1626,7 +1634,7 @@ export function AppPathsPanel() {
                 <div>
                   <div className="flex items-center gap-2">
                     <span className="text-xs font-bold text-slate-900 dark:text-white">
-                      ChatGPT 桌面客户端路径
+                      {isAppleSiliconMacBuild ? "Codex 桌面应用路径" : "ChatGPT 桌面客户端路径"}
                     </span>
                     {chatgptRunning && (
                       <span className="inline-flex items-center gap-1 text-[10px] font-medium px-2 py-0.2 rounded-full bg-neutral-100 text-neutral-800 border border-neutral-200 dark:bg-white/10 dark:text-neutral-200 dark:border-white/10">
@@ -1636,7 +1644,7 @@ export function AppPathsPanel() {
                     )}
                   </div>
                   <span className="text-[11px] text-slate-400 dark:text-gray-500 font-mono">
-                    WindowsApps (OpenAI.Codex) / Win32 可执行程序 (ChatGPT.exe)
+                    {isAppleSiliconMacBuild ? "Codex.app 或集成 Codex 的 ChatGPT.app" : "WindowsApps (OpenAI.Codex) / Win32 可执行程序 (ChatGPT.exe)"}
                   </span>
                 </div>
               </div>
@@ -1663,7 +1671,7 @@ export function AppPathsPanel() {
                   type="text"
                   value={chatgptPath}
                   onChange={(e) => setChatgptPath(e.target.value)}
-                  placeholder="例如: C:\Program Files\WindowsApps\OpenAI.Codex_...\app\ChatGPT.exe"
+                  placeholder={isAppleSiliconMacBuild ? "/Applications/ChatGPT.app" : String.raw`例如: C:\Program Files\WindowsApps\OpenAI.Codex_...\app\ChatGPT.exe`}
                   className="w-full text-xs font-mono px-3 py-2 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50/70 dark:bg-black/30 text-slate-800 dark:text-gray-200 focus:outline-none focus:border-black dark:focus:border-white focus:ring-1 focus:ring-black/20 dark:focus:ring-white/20"
                 />
               </div>
@@ -1672,7 +1680,7 @@ export function AppPathsPanel() {
                 {/* ChatGPT 官方安装方式选择 */}
                 <button
                   type="button"
-                  onClick={() =>
+                  onClick={() => isAppleSiliconMacBuild ? void downloadDesktopApp("chatgpt") :
                     setExpandedCardInstall((v) =>
                       v === "chatgpt" ? null : "chatgpt",
                     )
@@ -1683,11 +1691,11 @@ export function AppPathsPanel() {
                       ? "bg-black text-white border-black dark:bg-white dark:text-black dark:border-white shadow-2xs"
                       : "border-slate-200 text-slate-700 bg-white hover:bg-slate-50 dark:border-white/10 dark:bg-white/5 dark:text-gray-300 dark:hover:bg-white/10",
                   )}
-                  title="获取与安装 ChatGPT 桌面客户端 (微软应用商店 / WinGet / 官网)"
+                  title={isAppleSiliconMacBuild ? "前往官网下载桌面应用" : "获取与安装 ChatGPT 桌面客户端 (微软应用商店 / WinGet / 官网)"}
                 >
                   <DownloadCloud size={12} />
                   <span>安装客户端</span>
-                  {expandedCardInstall === "chatgpt" ? (
+                  {isAppleSiliconMacBuild ? <ExternalLink size={11} /> : expandedCardInstall === "chatgpt" ? (
                     <ChevronUp size={11} />
                   ) : (
                     <ChevronDown size={11} />
@@ -1699,7 +1707,7 @@ export function AppPathsPanel() {
                   onClick={() => void handleDetectSingle("chatgpt")}
                   disabled={detectingType === "chatgpt"}
                   className="px-2.5 py-1.5 rounded-lg border border-slate-200 text-slate-700 bg-white hover:bg-slate-50 dark:border-white/10 dark:bg-white/5 dark:text-gray-300 dark:hover:bg-white/10 text-xs font-medium flex items-center gap-1 cursor-pointer transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
-                  title="自动探测 ChatGPT 客户端安装路径"
+                  title={isAppleSiliconMacBuild ? "检测 Codex 桌面应用" : "自动探测 ChatGPT 客户端安装路径"}
                 >
                   <Search
                     size={12}
@@ -1725,7 +1733,7 @@ export function AppPathsPanel() {
                   onClick={() => void handleLaunchOrRestart("chatgpt")}
                   disabled={launchingType === "chatgpt"}
                   className="px-2.5 py-1.5 rounded-lg bg-black hover:bg-neutral-800 text-white dark:bg-white dark:hover:bg-neutral-200 dark:text-black text-xs font-medium flex items-center gap-1 cursor-pointer transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
-                  title="静默重启或拉起客户端"
+                  title={isAppleSiliconMacBuild ? "打开或切回 Codex 桌面应用" : "静默重启或拉起客户端"}
                 >
                   <Play
                     size={12}
@@ -1733,7 +1741,8 @@ export function AppPathsPanel() {
                       launchingType === "chatgpt" ? "animate-spin" : ""
                     }
                   />
-                  <span>{chatgptRunning ? "重启客户端" : "启动客户端"}</span>
+                  <span>{isAppleSiliconMacBuild ? chatgptRunning ? "切回 Codex" : "打开 Codex"
+                    : chatgptRunning ? "重启客户端" : "启动客户端"}</span>
                 </button>
               </div>
             </div>

@@ -13,8 +13,8 @@ import { configIssue, supportsConfigHelp, LocalConfigError, type ConfigIssue } f
 import { rememberTokenKeyFingerprint } from "./tokenKeyFingerprint";
 
 export const PRODUCT_NAMES: Record<QuickTarget, string> = {
-  workbuddy: "WorkBuddy", acciowork: "Accio Work", chatgpt: "ChatGPT / Codex",
-  claude: "Claude Code", cursor: "Cursor", dsh: "DeepSeek Harness",
+  workbuddy: "WorkBuddy", acciowork: "Accio Work", chatgpt: isAppleSiliconMacBuild ? "Codex" : "ChatGPT / Codex",
+  claude: isAppleSiliconMacBuild ? "Claude" : "Claude Code", cursor: "Cursor", dsh: "DeepSeek Harness",
 };
 
 export type ProductResult = {
@@ -28,7 +28,8 @@ export type ProductResult = {
 export function detectedTargets(paths: { app_type: string; exists: boolean }[]): QuickTarget[] {
   const installed = new Set(paths.filter(p => p.exists).map(p => p.app_type));
   return (Object.keys(PRODUCT_NAMES) as QuickTarget[]).filter(target =>
-    installed.has(target) || (target === "chatgpt" && installed.has("codex")));
+    installed.has(target) || (target === "chatgpt" && installed.has("codex")) ||
+    (isAppleSiliconMacBuild && target === "claude" && installed.has("claude_desktop")));
 }
 
 type Phase = "key" | "models" | "local" | "write" | "connect" | "patch" | "verify";
@@ -175,7 +176,8 @@ export async function applyGroup(
       }
       const count = workbuddyExtraModels ? workbuddyExtraModels.length + 1 : dshPayload?.models.length;
       const label = count ? `已同步 ${count} 个模型` : model;
-      result = { target, ok: true, message: `${label} · 本地配置已核对` };
+      const checked = isAppleSiliconMacBuild && target === "claude" ? "App 与 CLI 配置已核对" : "本地配置已核对";
+      result = { target, ok: true, message: `${label} · ${checked}` };
     } catch (error) {
       if (!active()) break;
       result = { target, ok: false, ...failure(phase, error) };

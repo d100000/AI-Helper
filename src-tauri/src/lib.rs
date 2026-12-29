@@ -19,6 +19,8 @@ mod feedback;
 mod image_fetch;
 mod installer_download;
 mod instance_auth;
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+mod mac_desktop;
 #[cfg(target_os = "macos")]
 mod macos_updater;
 mod model_fetch;
@@ -133,6 +135,25 @@ async fn restart_target_app(
     .map_err(|e| format!("进程任务执行异常: {}", e))?
 }
 
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[tauri::command]
+async fn open_desktop_app(
+    client: mac_desktop::Client,
+) -> Result<mac_desktop::apps::OpenResult, String> {
+    run_blocking(move || mac_desktop::apps::open(client)).await?
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[tauri::command]
+async fn undo_desktop_config(client: mac_desktop::Client, revision: String) -> Result<(), String> {
+    let guard = reset::begin_reset().map_err(|e| e.to_string())?;
+    run_blocking(move || {
+        let _guard = guard;
+        reset::with_reset(|| mac_desktop::undo(client, &revision)).map_err(|e| e.to_string())
+    })
+    .await?
+}
+
 /// 打开 Claude 桌面版（只打开或调到前台，从不结束它的进程）。
 #[tauri::command]
 async fn open_claude_desktop() -> Result<String, String> {
@@ -215,9 +236,24 @@ async fn open_system_uri(uri_id: String) -> Result<(), String> {
 
 #[tauri::command]
 async fn get_codex_config() -> Result<codex::CodexConfig, error::AppError> {
-    run_blocking(codex::get_codex_config)
-        .await
-        .map_err(error::AppError::Other)?
+    run_blocking(|| {
+        let config = codex::get_codex_config()?;
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        let config = {
+            let mut config = config;
+            config.desktop = mac_desktop::status(
+                mac_desktop::Client::Codex,
+                &config.base_url,
+                &config.api_key,
+                &config.model,
+                !config.requires_key_migration && !config.requires_login_repair,
+            );
+            config
+        };
+        Ok(config)
+    })
+    .await
+    .map_err(error::AppError::Other)?
 }
 
 #[tauri::command]
@@ -306,9 +342,24 @@ async fn preview_client_restore(client: String) -> Result<reset::ResetPreview, S
 
 #[tauri::command]
 async fn get_claude_config() -> Result<claude::ClaudeConfig, error::AppError> {
-    run_blocking(claude::get_claude_config)
-        .await
-        .map_err(error::AppError::Other)?
+    run_blocking(|| {
+        let config = claude::get_claude_config()?;
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        let config = {
+            let mut config = config;
+            config.desktop = mac_desktop::status(
+                mac_desktop::Client::Claude,
+                &config.base_url,
+                &config.api_key,
+                &config.model,
+                config.config_exists,
+            );
+            config
+        };
+        Ok(config)
+    })
+    .await
+    .map_err(error::AppError::Other)?
 }
 
 #[tauri::command]
@@ -994,6 +1045,8 @@ async fn get_pricing_data() -> Result<auth::PricingResponse, String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(all(target_os = "macos", target_arch = "aarch64", not(test)))]
+    mac_desktop::claude_app::run_credential_helper_if_requested();
     #[cfg(all(target_os = "macos", not(test)))]
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new(codex_login::LOGIN_ARG)) {
         // Run without a webview or tray. The login keychain may still be unlocking.
@@ -1135,6 +1188,10 @@ pub fn run() {
             check_app_process_status,
             restart_target_app,
             open_claude_desktop,
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            open_desktop_app,
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            undo_desktop_config,
             execute_in_terminal,
             fetch_latest_installer_info,
             download_installer_file,

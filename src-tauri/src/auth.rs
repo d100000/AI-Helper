@@ -1392,6 +1392,29 @@ async fn invalidate_token_list_caches() {
     AUTH_MGR.lock().await.account_cache.invalidate_token_lists();
 }
 
+/// Configuration is also available with a manually supplied key on this release.
+/// Scope that local-only undo record separately from all signed-in accounts.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub(crate) fn desktop_account() -> Option<i64> {
+    let Some(auth) = once_cell::sync::Lazy::get(&AUTH_MGR) else {
+        return Some(0);
+    };
+    desktop_undo_owner(&auth.blocking_lock())
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+fn desktop_undo_owner(manager: &AuthManager) -> Option<i64> {
+    match (&manager.current_user, manager.access_token.as_deref()) {
+        (Some(user), Some(token))
+            if !manager.auto_refresh_blocked && user.id > 0 && !token.trim().is_empty() =>
+        {
+            Some(user.id)
+        }
+        (_, None) => Some(0),
+        _ => None,
+    }
+}
+
 /// 登录有效时返回当前用户 ID，不发任何网络请求（不刷新 access token）。
 /// 用于命中本地缓存；会话是否仍被服务端接受由启动时的会话恢复与 401 处理负责。
 fn local_session_user(mgr: &AuthManager) -> Result<Option<i64>, String> {
@@ -4913,6 +4936,24 @@ mod tests {
             access_expires_at: i64::MAX,
             session_sid: Some(format!("fake-sid-{id}")),
         }
+    }
+
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    #[test]
+    fn manual_desktop_undo_is_separate_from_signed_in_accounts() {
+        let _scope = TestScope::new().enter();
+        let (_directory, store) = fixture();
+        let mut manager = AuthManager::with_storage_path(store.path.clone());
+        assert_eq!(desktop_undo_owner(&manager), Some(0));
+        manager.complete_login(&login_data(42), None).unwrap();
+        assert_eq!(desktop_undo_owner(&manager), Some(42));
+        manager.auto_refresh_blocked = true;
+        assert_eq!(desktop_undo_owner(&manager), None);
+        manager.auto_refresh_blocked = false;
+        manager.current_user = Some(user(43));
+        assert_eq!(desktop_undo_owner(&manager), Some(43));
+        manager.access_token = None;
+        assert_eq!(desktop_undo_owner(&manager), Some(0));
     }
 
     #[test]

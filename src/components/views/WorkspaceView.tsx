@@ -12,6 +12,7 @@ import {
 } from "../BrandIcons";
 import { AgentMatrixLobby } from "../workbench/AgentMatrixLobby";
 import { cn } from "../../lib/utils";
+import { isAppleSiliconMacBuild } from "../../lib/platform";
 import type { AgentTool } from "../../types";
 
 // 高级设置面板只在点进去时才加载，首页启动不用解析它们
@@ -42,13 +43,13 @@ const TOOLS: {
 }[] = [
   {
     id: "chatgpt",
-    name: "Codex / ChatGPT",
+    name: isAppleSiliconMacBuild ? "Codex" : "Codex / ChatGPT",
     icon: OpenAIIcon,
     activeColor: "text-black dark:text-white",
   },
   {
     id: "claude",
-    name: "Claude Code",
+    name: isAppleSiliconMacBuild ? "Claude" : "Claude Code",
     icon: ClaudeIcon,
     activeColor: "text-black dark:text-white",
   },

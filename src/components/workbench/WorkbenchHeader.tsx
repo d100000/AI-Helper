@@ -10,6 +10,7 @@ import {
   DeepSeekHarnessIcon,
 } from "../BrandIcons";
 import { cn } from "../../lib/utils";
+import { isAppleSiliconMacBuild } from "../../lib/platform";
 import type { AgentTool } from "../../types";
 
 export interface WorkbenchHeaderProps {
@@ -29,7 +30,7 @@ const TOOLS_CONFIG: Array<{
 }> = [
   {
     id: "chatgpt",
-    name: "ChatGPT",
+    name: isAppleSiliconMacBuild ? "Codex" : "ChatGPT",
     icon: OpenAIIcon,
     color: "text-blue-500",
     activeBg: "bg-blue-500/15 text-blue-600 dark:text-blue-400",
@@ -38,7 +39,7 @@ const TOOLS_CONFIG: Array<{
   },
   {
     id: "claude",
-    name: "Claude Code",
+    name: isAppleSiliconMacBuild ? "Claude" : "Claude Code",
     icon: ClaudeIcon,
     color: "text-purple-500",
     activeBg: "bg-purple-500/15 text-purple-600 dark:text-purple-400",

@@ -1,6 +1,8 @@
 import { isAppleSiliconMacBuild } from "./lib/platform";
 
 export interface AgentConfig {
+  /** Apple 芯片 Mac 本地核对结果。撤销标识只对应本次写入，不包含密钥。 */
+  desktop?: { in_sync: boolean; needs_restart: boolean; undo_revision: string | null };
   requires_key_migration?: boolean;
   requires_login_repair?: boolean;
   base_url: string;
@@ -30,7 +32,7 @@ export interface AppPathsConfig {
 }
 
 export interface DetectedPathInfo {
-  /** claude_desktop 是 Claude 桌面版：只用于提示，不是可配置、可启动的命令行版 Claude Code */
+  /** claude_desktop 和 claude 分别表示桌面端和独立 CLI。 */
   app_type:
     | "claude"
     | "codex"

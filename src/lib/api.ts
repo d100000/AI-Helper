@@ -144,6 +144,7 @@ function previewScenarioResponse(
             value: {
               config_exists: true,
               config_path: "~/.claude/settings.json",
+              desktop: { in_sync: true, needs_restart: false, undo_revision: null },
               base_url: "https://api.bob-api.com",
               api_key: "preview-key",
               model: "claude-sonnet-5-5",
@@ -221,6 +222,8 @@ function previewScenarioResponse(
       }
       return { value: undefined };
     }
+    case "open_desktop_app":
+      return { value: scenario.installed?.includes(args?.client === "claude" ? "claude_desktop" : "chatgpt") ? "opened" : "missing" };
     case "restart_target_app":
     case "open_claude_desktop":
       return { value: "预览模式：未真正打开软件" };
@@ -323,7 +326,7 @@ function getMockResponse<T>(cmd: string, _args?: Record<string, unknown>): T {
     const override = previewScenarioResponse(scenario, cmd, _args);
     if (override) return override.value as T;
   } else if ([
-    "set_claude_config", "set_codex_config", "set_workbuddy_config", "sync_workbuddy_models",
+    "open_desktop_app", "undo_desktop_config", "set_claude_config", "set_codex_config", "set_workbuddy_config", "sync_workbuddy_models",
     "delete_workbuddy_model", "set_accio_config", "set_cursor_config", "set_dsh_config",
     "patch_cursor_client", "restore_cursor_client", "apply_api_key_to_agents",
     "save_app_paths", "start_cursor_bridge", "stop_cursor_bridge", "start_accio_bridge", "stop_accio_bridge",
@@ -1004,6 +1007,14 @@ export async function restartTargetApp(
   customPath?: string,
 ): Promise<string> {
   return invoke<string>("restart_target_app", { appType, customPath });
+}
+
+export type DesktopClient = "claude" | "chatgpt";
+export function openDesktopApp(client: DesktopClient) {
+  return invoke<"opened" | "activated" | "restart_needed" | "missing">("open_desktop_app", { client });
+}
+export function undoDesktopConfig(client: DesktopClient, revision: string) {
+  return invoke<void>("undo_desktop_config", { client, revision });
 }
 
 /** 打开 Claude 桌面版，已开着时调到前台。只打开，从不结束它的进程 */

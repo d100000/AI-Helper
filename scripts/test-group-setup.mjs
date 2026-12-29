@@ -48,7 +48,9 @@ function fixture(appleSilicon = true) {
   };
   const save = (target, data) => {
     state.timeline.push("save:" + target);
-    state.saved[target] = structuredClone({ config_exists: true, ...data });
+    const desktop = appleSilicon && (target === "claude" || target === "chatgpt")
+      ? { desktop: { in_sync: true, needs_restart: false, undo_revision: null } } : {};
+    state.saved[target] = structuredClone({ config_exists: true, ...desktop, ...data });
   };
   const read = (target, initial) => {
     if (!state.saved[target]) return initial;

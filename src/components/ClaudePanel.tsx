@@ -9,6 +9,7 @@ import { ChannelGroupMonitor } from "./ChannelGroupMonitor";
 import { useBoundTokenGroup } from "../lib/useBoundTokenGroup";
 import { SpotlightCard } from "./react-bits/SpotlightCard";
 import type { AgentConfig } from "../types";
+import { isAppleSiliconMacBuild } from "../lib/platform";
 
 export function ClaudePanel({ onSelectGroup }: GroupPanelProps) {
   const [config, setConfig] = useState<AgentConfig | null>(null);
@@ -19,6 +20,8 @@ export function ClaudePanel({ onSelectGroup }: GroupPanelProps) {
   const apiKey = config?.api_key?.trim() ?? "";
   const model = config?.model?.trim() ?? "";
   const showSummary = Boolean(configExists && apiKey && model && url);
+  const issue = !isAppleSiliconMacBuild ? null : !config?.desktop?.in_sync ? "待同步"
+    : config.desktop.needs_restart ? "待重启" : null;
   const { group: apiKeyGroup } = useBoundTokenGroup("claude", apiKey);
 
   const load = async () => {
@@ -55,7 +58,7 @@ export function ClaudePanel({ onSelectGroup }: GroupPanelProps) {
       <div className="flex flex-col items-center justify-center flex-1 h-full min-h-[300px] gap-3">
         <Loader2 className="animate-spin text-black dark:text-white" size={36} />
         <span className="text-xs text-slate-500 dark:text-gray-400 animate-pulse">
-          正在读取 Claude Code 本地配置文件...
+          {isAppleSiliconMacBuild ? "正在核对 Claude App 和 CLI 配置…" : "正在读取 Claude Code 本地配置文件..."}
         </span>
       </div>
     );
@@ -72,14 +75,15 @@ export function ClaudePanel({ onSelectGroup }: GroupPanelProps) {
           <div>
             <div className="flex items-center gap-2">
               <h1 className="text-base font-bold text-slate-900 dark:text-white">
-                Claude Code 终端配置
+                {isAppleSiliconMacBuild ? "Claude 配置" : "Claude Code 终端配置"}
               </h1>
               <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-neutral-100 text-neutral-800 border border-neutral-200 dark:bg-white/10 dark:text-white dark:border-white/20">
                 Anthropic Protocol
               </span>
             </div>
             <p className="text-xs text-slate-500 dark:text-gray-400 mt-0.5">
-              查看 Claude Code 的本地配置，或选择分组更新模型。
+              {isAppleSiliconMacBuild ? "选择分组后，同步配置 Claude App 和 CLI，自动打开 Claude App。"
+                : "查看 Claude Code 的本地配置，或选择分组更新模型。"}
             </p>
           </div>
         </div>
@@ -115,14 +119,14 @@ export function ClaudePanel({ onSelectGroup }: GroupPanelProps) {
             >
               <div className="flex items-center justify-between mb-4 pb-3 border-b border-slate-100 dark:border-white/5">
                 <div className="flex items-center gap-2">
-                  <CheckCircle2 size={18} className="text-emerald-500" />
+                  <CheckCircle2 size={18} className={issue ? "text-amber-500" : "text-emerald-500"} />
                   <span className="text-sm font-semibold text-slate-900 dark:text-white">
                     当前配置概览
                   </span>
                 </div>
                 <span className="inline-flex items-center gap-1.5 text-[11px] font-mono text-neutral-800 dark:text-neutral-200 bg-neutral-100 dark:bg-neutral-900 px-2.5 py-0.5 rounded-full border border-neutral-200 dark:border-neutral-800">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                  已就绪
+                  <span className={`w-1.5 h-1.5 rounded-full ${issue ? "bg-amber-500" : "bg-emerald-500"}`} />
+                  {issue ?? "已就绪"}
                 </span>
               </div>
 
@@ -173,10 +177,12 @@ export function ClaudePanel({ onSelectGroup }: GroupPanelProps) {
 
               <div className="mt-4 pt-3.5 border-t border-slate-100 dark:border-white/5">
                 <div className="flex items-center gap-2 p-2.5 rounded-xl bg-slate-50/70 border border-slate-200/80 dark:bg-white/[0.03] dark:border-white/5 text-xs text-slate-500 dark:text-gray-400">
-                  <div className="w-1.5 h-1.5 rounded-full bg-emerald-500 flex-shrink-0" />
+                  <div className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${issue ? "bg-amber-500" : "bg-emerald-500"}`} />
                   <span className="leading-relaxed">
-                    Claude Code 启动时将自动读取此 settings.json 载入认证密钥与
-                    API 路由。
+                    {!isAppleSiliconMacBuild ? "Claude Code 启动时将自动读取此 settings.json 载入认证密钥与 API 路由。"
+                      : !config?.desktop?.in_sync ? "请重新选择分组，同步 Claude App 和 CLI 的配置。"
+                      : config.desktop.needs_restart ? "请保存工作，退出并重新打开 Claude App 后生效。"
+                      : "Claude App 和 CLI 已使用相同的网关、密钥和默认模型。"}
                   </span>
                 </div>
               </div>
@@ -184,7 +190,7 @@ export function ClaudePanel({ onSelectGroup }: GroupPanelProps) {
 
             {/* 实时通道分组健康监控面板（概览模式直接呈现） */}
             <ChannelGroupMonitor
-              toolName="Claude Code"
+              toolName={isAppleSiliconMacBuild ? "Claude" : "Claude Code"}
               toolId="claude"
               accentColor="purple"
               hasConfiguredKey={Boolean(apiKey?.trim())}

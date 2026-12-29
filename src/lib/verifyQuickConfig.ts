@@ -161,15 +161,25 @@ function checkBridge(
 /** 返回允许自动选择的值，确保连续两次读取时它们也保持一致。 */
 async function readAndCheck(expected: ExpectedQuickConfig, ensureActive: () => void): Promise<string> {
   switch (expected.target) {
-    case "claude":
-      checkConfig(expected, await getClaudeConfig());
+    case "claude": {
+      const saved = await getClaudeConfig();
+      checkConfig(expected, saved);
+      if (isAppleSiliconMacBuild) {
+        check(saved.desktop?.in_sync, "Claude App 与 CLI 的网关、密钥或模型未同步");
+        return saved.desktop.undo_revision ?? "";
+      }
       return "";
+    }
     case "chatgpt": {
       const saved = await getCodexConfig();
       if (isAppleSiliconMacBuild && saved?.requires_login_repair) throw new LocalConfigError("loginItems", "ChatGPT 登录项与当前配置不一致，登录凭据尚未生效");
       checkConfig(expected, saved);
       check(saved.requires_login_repair === false && saved.requires_key_migration === false,
         "无法确认 ChatGPT 登录凭据已生效，请检查登录项和密钥设置");
+      if (isAppleSiliconMacBuild) {
+        check(saved.desktop?.in_sync, "Codex 本地设置与登录凭据未同步");
+        return saved.desktop.undo_revision ?? "";
+      }
       return "";
     }
     case "workbuddy":
